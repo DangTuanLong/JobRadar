@@ -38,6 +38,7 @@ Thumbs.db
 # AI Agent Governance, Internal Docs & Skills (Local only)
 /AGENTS.md
 /TASKS.md
+/PROMPTS_PLAYBOOK.md
 /docs/
 /.agents/
 /.agent/

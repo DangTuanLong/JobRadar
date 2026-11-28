@@ -1,4 +1,4 @@
-"""CSV and academic Vietnamese Markdown report generator for Ablation Study."""
+"""CSV and academic Vietnamese Markdown report generator for 3-Way Ablation Study."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 CSV_FIELDNAMES: tuple[str, ...] = (
+    "schema_version",
     "cv_id",
     "domain",
     "expected_level",
@@ -21,23 +22,36 @@ CSV_FIELDNAMES: tuple[str, ...] = (
     "new_github_skills",
     "extraction_s",
     "enrichment_s",
-    "baseline_embed_s",
-    "baseline_match_s",
-    "baseline_total_s",
+    "dense_embed_s",
+    "dense_match_s",
+    "dense_total_s",
+    "hybrid_match_s",
+    "hybrid_total_s",
     "full_embed_s",
     "full_match_s",
     "full_total_s",
-    "baseline_precision_at_5",
+    "dense_precision_at_5",
+    "hybrid_precision_at_5",
     "full_precision_at_5",
-    "baseline_mrr_at_5",
+    "dense_mrr_at_5",
+    "hybrid_mrr_at_5",
     "full_mrr_at_5",
+    "dense_ndcg_at_5",
+    "hybrid_ndcg_at_5",
+    "full_ndcg_at_5",
+    "dense_vs_hybrid_jaccard",
+    "dense_vs_hybrid_new_top5",
+    "dense_vs_hybrid_rank_delta",
     "top5_jaccard",
     "new_companies_in_top5",
     "avg_rank_delta",
-    "baseline_web_evidence_ratio",
+    "dense_web_evidence_ratio",
+    "hybrid_web_evidence_ratio",
     "full_web_evidence_ratio",
-    "baseline_top1_company",
-    "baseline_top1_score",
+    "dense_top1_company",
+    "dense_top1_score",
+    "hybrid_top1_company",
+    "hybrid_top1_score",
     "full_top1_company",
     "full_top1_score",
     "error",
@@ -60,13 +74,14 @@ def _build_markdown_report(run_result: Mapping[str, Any]) -> str:
     lat_med: Mapping[str, Any] = s["latency_median_s"]
     records = run_result["records"]
 
-    base_total = float(lat_mean["baseline_total"])
+    dense_total = float(lat_mean["dense_total"])
+    hybrid_total = float(lat_mean["hybrid_total"])
     full_total = float(lat_mean["full_total"])
-    total_lat_delta = full_total - base_total
-    total_lat_pct = ((total_lat_delta / base_total) * 100.0) if base_total > 0 else 0.0
+    total_lat_delta = full_total - dense_total
+    total_lat_pct = ((total_lat_delta / dense_total) * 100.0) if dense_total > 0 else 0.0
 
     lines: list[str] = [
-        "# Báo cáo Thực nghiệm Định lượng (Ablation Study) — JobRadar",
+        "# Báo cáo Thực nghiệm Định lượng 3 Nhánh (Ablation Study) — JobRadar",
         "",
         "## 1. Thiết lập & Điều kiện Thí nghiệm",
         f"- **Chế độ chạy (`mode`):** `{run_result['mode']}`",
@@ -76,101 +91,152 @@ def _build_markdown_report(run_result: Mapping[str, Any]) -> str:
             f"- **Số lượng hồ sơ CV:** {s['completed_cvs']}/{s['total_cvs']} hoàn tất "
             f"(lỗi: {s['failed_cvs']})"
         ),
-        "- **Kho tri thức tuyển dụng:** 32 công ty / 128 JD chuẩn hóa trên Supabase `pgvector`.",
+        "- **Kho tri thức tuyển dụng:** Supabase `pgvector` + FTS Weighted `'simple'` + `pg_trgm`.",
         (
-            "- **Thiết lập Ablation công bằng:** Stage 1 (CV Extraction) chạy đúng 1 lần trên mỗi "
-            "CV, sau đó dùng chung `ExtractedProfile` cho cả **Baseline (CV-Only)** (tắt "
-            "GitHub/Jina Enrichment & Tavily) và **JobRadar Full (Hybrid + Enrichment)**."
+            "- **Thiết lập Ablation 3 nhánh công bằng:** Stage 1 (CV Extraction) chạy đúng 1 lần "
+            "trên mỗi CV, sau đó đánh giá lần lượt: **(1) Dense-Only** (CV-Only + `pgvector`), "
+            "**(2) Hybrid RRF** (CV-Only + `pgvector` + FTS/Trigram RRF), và "
+            "**(3) JobRadar Full** (GitHub/Jina Enrichment + Hybrid RRF + Tavily Evidence)."
         ),
         (
-            "- **Quy tắc Ground-Truth Relevance:** Một gợi ý trong Top 5 được coi là phù hợp khi "
-            "tiêu đề/kỹ năng khớp chứa ít nhất 1 từ khóa chuyên ngành và `job_level` nằm trong "
-            "phạm vi liền kề ±1 bậc (`intern <-> fresher <-> junior <-> mid <-> senior`)."
+            "- **Quy tắc Độ liên quan Phân bậc (`NDCG@5`):** `rel = 2` (khớp từ khóa chuyên môn "
+            "VÀ đúng `expected_level`); `rel = 1` (khớp từ khóa chuyên môn VÀ lệch tối đa ±1 bậc "
+            "liền kề trên thang `intern <-> fresher <-> junior <-> mid <-> senior`); `rel = 0` "
+            "(sai chuyên môn hoặc lệch quá 1 bậc)."
         ),
         "",
-        "## 2. Bảng So sánh Tổng hợp: Baseline (CV-Only) vs JobRadar Full",
+        "## 2. Bảng So sánh Tổng hợp: Dense-Only vs Hybrid RRF vs JobRadar Full",
         "",
         (
-            "| Chỉ số đánh giá | Baseline (CV-Only) | JobRadar Full (Hybrid + Enrichment) | "
-            "Chênh lệch | % Cải thiện |"
+            "| Chỉ số đánh giá | Dense-Only | Hybrid RRF | JobRadar Full | "
+            "Full vs Dense |"
         ),
         "|---|---:|---:|---:|---:|",
         (
-            f"| **Precision@5** | {s['baseline_precision_at_5']:.4f} | "
-            f"{s['full_precision_at_5']:.4f} | {_fmt_delta(s['precision_at_5_delta'])} | "
-            f"{_fmt_pct_change(s['precision_at_5_rel_pct'])} |"
+            f"| **Precision@5** | {s['dense_precision_at_5']:.4f} | "
+            f"{s['hybrid_precision_at_5']:.4f} | {s['full_precision_at_5']:.4f} | "
+            f"{_fmt_delta(s['precision_at_5_delta'])} "
+            f"({_fmt_pct_change(s['precision_at_5_rel_pct'])}) |"
         ),
         (
-            f"| **MRR@5** | {s['baseline_mrr_at_5']:.4f} | "
-            f"{s['full_mrr_at_5']:.4f} | {_fmt_delta(s['mrr_at_5_delta'])} | "
-            f"{_fmt_pct_change(s['mrr_at_5_rel_pct'])} |"
+            f"| **MRR@5** | {s['dense_mrr_at_5']:.4f} | "
+            f"{s['hybrid_mrr_at_5']:.4f} | {s['full_mrr_at_5']:.4f} | "
+            f"{_fmt_delta(s['mrr_at_5_delta'])} "
+            f"({_fmt_pct_change(s['mrr_at_5_rel_pct'])}) |"
         ),
         (
-            f"| **Điểm phù hợp Top-1 (TB)** | {s['baseline_top1_score_mean']:.2f} | "
-            f"{s['full_top1_score_mean']:.2f} | {s['top1_score_delta']:+.2f} | "
-            f"{_fmt_pct_change(s['top1_score_rel_pct'])} |"
+            f"| **NDCG@5** | {s['dense_ndcg_at_5']:.4f} | "
+            f"{s['hybrid_ndcg_at_5']:.4f} | {s['full_ndcg_at_5']:.4f} | "
+            f"{_fmt_delta(s['ndcg_at_5_delta'])} "
+            f"({_fmt_pct_change(s['ndcg_at_5_rel_pct'])}) |"
         ),
         (
-            f"| **Độ phủ Web Evidence Top-5** | "
-            f"{s['baseline_web_evidence_top5_ratio'] * 100:.1f}% | "
+            f"| **Điểm phù hợp Top-1 (TB)** | {s['dense_top1_score_mean']:.2f} | "
+            f"{s['hybrid_top1_score_mean']:.2f} | {s['full_top1_score_mean']:.2f} | "
+            f"{s['top1_score_delta']:+.2f} ({_fmt_pct_change(s['top1_score_rel_pct'])}) |"
+        ),
+        (
+            "| **Độ phủ Web Evidence Top-5** | "
+            f"{s['dense_web_evidence_top5_ratio'] * 100:.1f}% | "
+            f"{s['hybrid_web_evidence_top5_ratio'] * 100:.1f}% | "
             f"{s['full_web_evidence_top5_ratio'] * 100:.1f}% | "
-            f"{(s['full_web_evidence_top5_ratio'] - s['baseline_web_evidence_top5_ratio']) * 100:+.1f}% | "
-            "— |"
+            f"{(s['full_web_evidence_top5_ratio'] - s['dense_web_evidence_top5_ratio']) * 100:+.1f}"
+            "% |"
         ),
         (
-            f"| **Số kỹ năng trung bình / hồ sơ** | {s['avg_cv_skills']:.2f} | "
-            f"{s['avg_full_skills']:.2f} | "
-            f"{s['avg_full_skills'] - s['avg_cv_skills']:+.2f} | "
+            f"| **Số kỹ năng TB / hồ sơ** | {s['avg_cv_skills']:.2f} | "
+            f"{s['avg_cv_skills']:.2f} | {s['avg_full_skills']:.2f} | "
             f"+{s['avg_new_github_skills']:.2f} từ GitHub |"
         ),
         (
-            f"| **Kỹ năng xác thực GitHub (TB)** | 0.00 (0.0%) | "
+            f"| **Kỹ năng xác thực GitHub (TB)** | 0.00 (0.0%) | 0.00 (0.0%) | "
             f"{s['avg_github_verified_skills']:.2f} ({s['github_verified_ratio'] * 100:.1f}%) | "
-            f"+{s['avg_github_verified_skills']:.2f} | — |"
+            f"+{s['avg_github_verified_skills']:.2f} |"
         ),
         (
-            f"| **Tổng độ trễ trung bình (s)** | {base_total:.2f}s | {full_total:.2f}s | "
-            f"{total_lat_delta:+.2f}s | {_fmt_pct_change(total_lat_pct)} |"
+            f"| **Tổng độ trễ trung bình (s)** | {dense_total:.2f}s | {hybrid_total:.2f}s | "
+            f"{full_total:.2f}s | {total_lat_delta:+.2f}s ({_fmt_pct_change(total_lat_pct)}) |"
         ),
         "",
         "## 3. Phân tích Độ trễ theo Giai đoạn & Dịch chuyển Xếp hạng Top-5",
         "",
         "| Giai đoạn xử lý | Trung bình (Mean) | Trung vị (Median) |",
         "|---|---:|---:|",
-        f"| Stage 1 — Trích xuất CV (dùng chung) | {lat_mean['extraction']:.2f}s | {lat_med['extraction']:.2f}s |",
-        f"| Stage 2 — Làm giàu GitHub / Jina (Full) | {lat_mean['enrichment']:.2f}s | {lat_med['enrichment']:.2f}s |",
-        f"| Embedding (Baseline) | {lat_mean['baseline_embed']:.2f}s | {lat_med['baseline_embed']:.2f}s |",
-        f"| Embedding (Full) | {lat_mean['full_embed']:.2f}s | {lat_med['full_embed']:.2f}s |",
-        f"| Matching Agent (Baseline, không Tavily) | {lat_mean['baseline_match']:.2f}s | {lat_med['baseline_match']:.2f}s |",
-        f"| Matching Agent (Full, có Tavily) | {lat_mean['full_match']:.2f}s | {lat_med['full_match']:.2f}s |",
+        (
+            f"| Stage 1 — Trích xuất CV (dùng chung) | "
+            f"{lat_mean['extraction']:.2f}s | {lat_med['extraction']:.2f}s |"
+        ),
+        (
+            f"| Stage 2 — Làm giàu GitHub / Jina (Full) | "
+            f"{lat_mean['enrichment']:.2f}s | {lat_med['enrichment']:.2f}s |"
+        ),
+        (
+            f"| Embedding (Dense / Hybrid CV-Only) | "
+            f"{lat_mean['dense_embed']:.2f}s | {lat_med['dense_embed']:.2f}s |"
+        ),
+        (
+            f"| Embedding (JobRadar Full) | "
+            f"{lat_mean['full_embed']:.2f}s | {lat_med['full_embed']:.2f}s |"
+        ),
+        (
+            f"| Matching Agent (Dense-Only) | "
+            f"{lat_mean['dense_match']:.2f}s | {lat_med['dense_match']:.2f}s |"
+        ),
+        (
+            f"| Matching Agent (Hybrid RRF) | "
+            f"{lat_mean['hybrid_match']:.2f}s | {lat_med['hybrid_match']:.2f}s |"
+        ),
+        (
+            f"| Matching Agent (JobRadar Full + Tavily) | "
+            f"{lat_mean['full_match']:.2f}s | {lat_med['full_match']:.2f}s |"
+        ),
         "",
-        f"- **Top-5 Jaccard trung bình (Baseline vs Full):** {s['mean_top5_jaccard']:.4f}",
-        f"- **Số công ty mới xuất hiện vào Top-5 (TB):** {s['mean_new_companies_in_top5']:.2f}",
-        f"- **Độ dịch chuyển thứ hạng trung bình (`avg_rank_delta`):** {s['mean_rank_delta']:.2f}",
+        (
+            f"- **Dense vs Hybrid RRF:** "
+            f"Top-5 Jaccard TB = {s['mean_dense_vs_hybrid_jaccard']:.4f} | "
+            f"Công ty mới vào Top-5 TB = {s['mean_dense_vs_hybrid_new_top5']:.2f} | "
+            f"`avg_rank_delta` = {s['mean_dense_vs_hybrid_rank_delta']:.2f}"
+        ),
+        (
+            f"- **Dense vs JobRadar Full:** Top-5 Jaccard TB = {s['mean_top5_jaccard']:.4f} | "
+            f"Công ty mới vào Top-5 TB = {s['mean_new_companies_in_top5']:.2f} | "
+            f"`avg_rank_delta` = {s['mean_rank_delta']:.2f}"
+        ),
         "",
         "## 4. Kết quả Chi tiết Từng Hồ sơ CV",
         "",
         (
-            "| CV ID | Bậc | Status | P@5 (Base -> Full) | MRR@5 (Base -> Full) | "
-            "GH Verified / New | Top-1 Full (Score) | Latency (Base / Full) |"
+            "| CV ID | Bậc | Status | P@5 (D -> H -> F) | MRR@5 (D -> H -> F) | "
+            "NDCG@5 (D -> H -> F) | GH Ver/New | Top-1 Full (Score) | Latency (D / H / F) |"
         ),
-        "|---|---|---|---|---|---:|---|---|",
+        "|---|---|---|---|---|---|---:|---|---|",
     ]
 
     for r in records:
         if r.get("status") != "completed":
             lines.append(
                 f"| `{r['cv_id']}` | `{r['expected_level']}` | `failed` | — | — | — | "
-                f"— | {r.get('error', '')} |"
+                f"— | — | {r.get('error', '')} |"
             )
             continue
+        p5_str = (
+            f"{r['dense_precision_at_5']:.2f} -> {r['hybrid_precision_at_5']:.2f}"
+            f" -> {r['full_precision_at_5']:.2f}"
+        )
+        mrr_str = (
+            f"{r['dense_mrr_at_5']:.2f} -> {r['hybrid_mrr_at_5']:.2f}"
+            f" -> {r['full_mrr_at_5']:.2f}"
+        )
+        ndcg_str = (
+            f"{r['dense_ndcg_at_5']:.2f} -> {r['hybrid_ndcg_at_5']:.2f}"
+            f" -> {r['full_ndcg_at_5']:.2f}"
+        )
         lines.append(
             f"| `{r['cv_id']}` | `{r['expected_level']}` | `ok` | "
-            f"{r['baseline_precision_at_5']:.2f} -> {r['full_precision_at_5']:.2f} | "
-            f"{r['baseline_mrr_at_5']:.2f} -> {r['full_mrr_at_5']:.2f} | "
+            f"{p5_str} | {mrr_str} | {ndcg_str} | "
             f"{r['github_verified_skills']} / +{r['new_github_skills']} | "
             f"{r['full_top1_company']} ({r['full_top1_score']}) | "
-            f"{r['baseline_total_s']:.2f}s / {r['full_total_s']:.2f}s |"
+            f"{r['dense_total_s']:.1f}s / {r['hybrid_total_s']:.1f}s / {r['full_total_s']:.1f}s |"
         )
 
     lines.append("")
@@ -181,7 +247,7 @@ def generate_benchmark_reports(
     run_result: Mapping[str, Any],
     output_dir: Path,
 ) -> tuple[Path, Path]:
-    """Write detailed CSV results and summary Vietnamese Markdown report to output_dir."""
+    """Write detailed 3-way CSV results and Vietnamese Markdown report to output_dir."""
     output_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     csv_path = output_dir / f"benchmark_results_{ts}.csv"

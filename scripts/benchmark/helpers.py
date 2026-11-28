@@ -1,4 +1,4 @@
-"""Shared dry-run repository, checkpointing, record builder, and offline simulator."""
+"""Shared dry-run repository, 3-way checkpointing, and per-CV record builder."""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from . import ROOT_DIR
-from .dataset import BenchmarkCvSpec, generate_cv_pdf
+from .dataset import BenchmarkCvSpec
 from .metrics import (
     mrr_at_k,
+    ndcg_at_k,
     precision_at_k,
     rank_shift_metrics,
     web_evidence_coverage_at_k,
@@ -19,9 +19,11 @@ from .metrics import (
 
 logger = logging.getLogger("benchmark.helpers")
 
+CHECKPOINT_SCHEMA_VERSION = "3way"
+
 
 class DryRunMatchRepository:
-    """Executes live Supabase pgvector RPC while keeping match_results purely in memory."""
+    """Executes live Supabase RPC (dense or hybrid) while keeping match_results in memory."""
 
     def __init__(self, inner: Any) -> None:
         self._inner = inner
@@ -40,11 +42,18 @@ class DryRunMatchRepository:
         ]
 
 
+def _is_three_way_record(record: Mapping[str, Any]) -> bool:
+    return record.get("schema_version") == CHECKPOINT_SCHEMA_VERSION or (
+        "hybrid_ndcg_at_5" in record and "dense_ndcg_at_5" in record
+    )
+
+
 def load_completed_checkpoints(checkpoint_path: Path, mode: str) -> dict[str, dict[str, Any]]:
-    """Load completed per-CV records from a JSONL checkpoint file matching the active mode."""
+    """Load completed 3-way per-CV records from a JSONL checkpoint matching the active mode."""
     if not checkpoint_path.is_file():
         return {}
     completed: dict[str, dict[str, Any]] = {}
+    skipped_legacy = 0
     for line in checkpoint_path.read_text(encoding="utf-8").splitlines():
         raw = line.strip()
         if not raw:
@@ -60,7 +69,16 @@ def load_completed_checkpoints(checkpoint_path: Path, mode: str) -> dict[str, di
             and record.get("mode") == mode
             and record.get("cv_id")
         ):
-            completed[str(record["cv_id"])] = record
+            if _is_three_way_record(record):
+                completed[str(record["cv_id"])] = record
+            else:
+                skipped_legacy += 1
+    if skipped_legacy:
+        logger.info(
+            "Skipped %d legacy 2-way checkpoint record(s) in %s; they will re-run as 3-way.",
+            skipped_legacy,
+            checkpoint_path,
+        )
     return completed
 
 
@@ -94,7 +112,8 @@ def build_cv_record(
     spec: BenchmarkCvSpec,
     *,
     mode: str,
-    baseline_matches: Sequence[Mapping[str, Any]],
+    dense_matches: Sequence[Mapping[str, Any]],
+    hybrid_matches: Sequence[Mapping[str, Any]],
     full_matches: Sequence[Mapping[str, Any]],
     cv_total_skills: int,
     full_total_skills: int,
@@ -103,11 +122,24 @@ def build_cv_record(
     latencies: Mapping[str, float],
     pdf_links: Sequence[str],
 ) -> dict[str, Any]:
-    """Assemble standardized per-CV comparison metrics for Baseline vs Full."""
-    shift = rank_shift_metrics(baseline_matches, full_matches, k=5)
-    base_top1 = baseline_matches[0] if baseline_matches else {}
+    """Assemble standardized per-CV 3-way metrics (Dense-Only vs Hybrid RRF vs JobRadar Full)."""
+    dense_vs_hybrid = rank_shift_metrics(dense_matches, hybrid_matches, k=5)
+    dense_vs_full = rank_shift_metrics(dense_matches, full_matches, k=5)
+    dense_top1 = dense_matches[0] if dense_matches else {}
+    hybrid_top1 = hybrid_matches[0] if hybrid_matches else {}
     full_top1 = full_matches[0] if full_matches else {}
+
+    ext_s = latencies["extraction_s"]
+    enr_s = latencies["enrichment_s"]
+    dense_emb_s = latencies["dense_embed_s"]
+    dense_match_s = latencies["dense_match_s"]
+    hybrid_match_s = latencies["hybrid_match_s"]
+    full_emb_s = latencies["full_embed_s"]
+    full_match_s = latencies["full_match_s"]
+
     return {
+        "schema_version": CHECKPOINT_SCHEMA_VERSION,
+        "branches": ["dense_baseline", "hybrid_rrf", "jobradar_full"],
         "cv_id": spec.cv_id,
         "domain": spec.domain,
         "expected_level": spec.expected_level,
@@ -119,105 +151,63 @@ def build_cv_record(
         "full_total_skills": full_total_skills,
         "github_verified_skills": github_verified_skills,
         "new_github_skills": new_github_skills,
-        "extraction_s": round(latencies["extraction_s"], 3),
-        "enrichment_s": round(latencies["enrichment_s"], 3),
-        "baseline_embed_s": round(latencies["baseline_embed_s"], 3),
-        "baseline_match_s": round(latencies["baseline_match_s"], 3),
-        "baseline_total_s": round(
-            latencies["extraction_s"]
-            + latencies["baseline_embed_s"]
-            + latencies["baseline_match_s"],
-            3,
+        "extraction_s": round(ext_s, 3),
+        "enrichment_s": round(enr_s, 3),
+        "dense_embed_s": round(dense_emb_s, 3),
+        "dense_match_s": round(dense_match_s, 3),
+        "dense_total_s": round(ext_s + dense_emb_s + dense_match_s, 3),
+        "hybrid_match_s": round(hybrid_match_s, 3),
+        "hybrid_total_s": round(ext_s + dense_emb_s + hybrid_match_s, 3),
+        "full_embed_s": round(full_emb_s, 3),
+        "full_match_s": round(full_match_s, 3),
+        "full_total_s": round(ext_s + enr_s + full_emb_s + full_match_s, 3),
+        "dense_precision_at_5": precision_at_k(
+            dense_matches, spec.expected_role_keywords, spec.expected_level, k=5
         ),
-        "full_embed_s": round(latencies["full_embed_s"], 3),
-        "full_match_s": round(latencies["full_match_s"], 3),
-        "full_total_s": round(
-            latencies["extraction_s"]
-            + latencies["enrichment_s"]
-            + latencies["full_embed_s"]
-            + latencies["full_match_s"],
-            3,
-        ),
-        "baseline_precision_at_5": precision_at_k(
-            baseline_matches, spec.expected_role_keywords, spec.expected_level, k=5
+        "hybrid_precision_at_5": precision_at_k(
+            hybrid_matches, spec.expected_role_keywords, spec.expected_level, k=5
         ),
         "full_precision_at_5": precision_at_k(
             full_matches, spec.expected_role_keywords, spec.expected_level, k=5
         ),
-        "baseline_mrr_at_5": mrr_at_k(
-            baseline_matches, spec.expected_role_keywords, spec.expected_level, k=5
+        "dense_mrr_at_5": mrr_at_k(
+            dense_matches, spec.expected_role_keywords, spec.expected_level, k=5
+        ),
+        "hybrid_mrr_at_5": mrr_at_k(
+            hybrid_matches, spec.expected_role_keywords, spec.expected_level, k=5
         ),
         "full_mrr_at_5": mrr_at_k(
             full_matches, spec.expected_role_keywords, spec.expected_level, k=5
         ),
-        "top5_jaccard": shift["top5_jaccard"],
-        "new_companies_in_top5": shift["new_companies_entered_top5"],
-        "avg_rank_delta": shift["avg_rank_delta"],
-        "baseline_web_evidence_ratio": web_evidence_coverage_at_k(baseline_matches, k=5),
+        "dense_ndcg_at_5": ndcg_at_k(
+            dense_matches, spec.expected_role_keywords, spec.expected_level, k=5
+        ),
+        "hybrid_ndcg_at_5": ndcg_at_k(
+            hybrid_matches, spec.expected_role_keywords, spec.expected_level, k=5
+        ),
+        "full_ndcg_at_5": ndcg_at_k(
+            full_matches, spec.expected_role_keywords, spec.expected_level, k=5
+        ),
+        "dense_vs_hybrid_jaccard": dense_vs_hybrid["top5_jaccard"],
+        "dense_vs_hybrid_new_top5": dense_vs_hybrid["new_companies_entered_top5"],
+        "dense_vs_hybrid_rank_delta": dense_vs_hybrid["avg_rank_delta"],
+        "top5_jaccard": dense_vs_full["top5_jaccard"],
+        "new_companies_in_top5": dense_vs_full["new_companies_entered_top5"],
+        "avg_rank_delta": dense_vs_full["avg_rank_delta"],
+        "dense_web_evidence_ratio": web_evidence_coverage_at_k(dense_matches, k=5),
+        "hybrid_web_evidence_ratio": web_evidence_coverage_at_k(hybrid_matches, k=5),
         "full_web_evidence_ratio": web_evidence_coverage_at_k(full_matches, k=5),
-        "baseline_top1_company": str(base_top1.get("company_name") or ""),
-        "baseline_top1_score": int(base_top1.get("match_score") or 0),
+        "dense_top1_company": str(dense_top1.get("company_name") or ""),
+        "dense_top1_score": int(dense_top1.get("match_score") or 0),
+        "hybrid_top1_company": str(hybrid_top1.get("company_name") or ""),
+        "hybrid_top1_score": int(hybrid_top1.get("match_score") or 0),
         "full_top1_company": str(full_top1.get("company_name") or ""),
         "full_top1_score": int(full_top1.get("match_score") or 0),
     }
 
 
 def run_single_cv_offline(spec: BenchmarkCvSpec, index: int) -> dict[str, Any]:
-    """Deterministic zero-API simulation exercising real PDF generation and metric formulas."""
-    from app.services.cv_parser_service import extract_pdf_links_sync
+    """Re-export offline 3-way simulation for backward-compatible callers."""
+    from .offline_sim import run_single_cv_offline as _run_offline
 
-    cv_bytes = generate_cv_pdf(spec)
-    pdf_links = extract_pdf_links_sync(cv_bytes)
-
-    companies = json.loads((ROOT_DIR / "scripts" / "data" / "companies.json").read_text("utf-8"))
-    comp_offset = (index * 3) % len(companies)
-    picked = [companies[(comp_offset + i) % len(companies)]["name"] for i in range(6)]
-    kw = spec.expected_role_keywords[0].title()
-
-    baseline_matches = [
-        {
-            "company_id": f"c-{i}",
-            "company_name": picked[i],
-            "job_title": f"{kw} Engineer" if i in {0, 2} else "Software Engineer",
-            "job_level": spec.expected_level if i < 2 else "senior",
-            "matched_skills": list(spec.declared_skills[:2]),
-            "match_score": 76 - i * 3,
-            "web_evidence": [],
-        }
-        for i in range(5)
-    ]
-    full_matches = [
-        {
-            "company_id": f"c-{idx}",
-            "company_name": picked[idx],
-            "job_title": f"{kw} Developer" if i < 4 else "Platform Engineer",
-            "job_level": spec.expected_level if i < 4 else "senior",
-            "matched_skills": list(spec.declared_skills[:3]),
-            "match_score": 88 - i * 3,
-            "web_evidence": [
-                {"title": picked[idx], "url": "https://example.com", "snippet": "ok"}
-            ],
-        }
-        for i, idx in enumerate((0, 5, 2, 1, 4))
-    ]
-    cv_count = len(spec.declared_skills)
-    new_gh = max(1, spec.expected_min_github_skills)
-    return build_cv_record(
-        spec,
-        mode="offline",
-        baseline_matches=baseline_matches,
-        full_matches=full_matches,
-        cv_total_skills=cv_count,
-        full_total_skills=cv_count + new_gh,
-        github_verified_skills=min(cv_count, 2) + new_gh,
-        new_github_skills=new_gh,
-        latencies={
-            "extraction_s": 2.4 + (index % 3) * 0.2,
-            "enrichment_s": 1.6 + (index % 2) * 0.3,
-            "baseline_embed_s": 0.35,
-            "baseline_match_s": 3.1,
-            "full_embed_s": 0.36,
-            "full_match_s": 5.2,
-        },
-        pdf_links=pdf_links,
-    )
+    return _run_offline(spec, index)

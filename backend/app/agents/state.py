@@ -14,6 +14,8 @@ class MatchingAgentState(TypedDict, total=False):
     user_id: str
     candidate_profile: dict[str, Any]
     query_embedding: list[float]
+    query_text: str
+    retrieval_mode: str | None
     filter_level: str | None
     retrieved_candidates: list[dict[str, Any]]
     used_fallback_threshold: bool

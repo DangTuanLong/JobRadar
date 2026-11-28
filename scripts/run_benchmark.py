@@ -95,14 +95,20 @@ def main() -> None:
     csv_path, md_path = generate_benchmark_reports(run_result, args.output_dir)
     summary = run_result["summary"]
     logger.info(
-        "Benchmark complete (%s): %d/%d CVs | P@5 %.4f -> %.4f | MRR@5 %.4f -> %.4f",
+        "Benchmark complete (%s): %d/%d CVs | P@5 %.4f -> %.4f -> %.4f | "
+        "MRR@5 %.4f -> %.4f -> %.4f | NDCG@5 %.4f -> %.4f -> %.4f",
         args.mode,
         summary["completed_cvs"],
         summary["total_cvs"],
-        summary["baseline_precision_at_5"],
+        summary["dense_precision_at_5"],
+        summary["hybrid_precision_at_5"],
         summary["full_precision_at_5"],
-        summary["baseline_mrr_at_5"],
+        summary["dense_mrr_at_5"],
+        summary["hybrid_mrr_at_5"],
         summary["full_mrr_at_5"],
+        summary["dense_ndcg_at_5"],
+        summary["hybrid_ndcg_at_5"],
+        summary["full_ndcg_at_5"],
     )
     logger.info("CSV report: %s", csv_path)
     logger.info("Markdown report: %s", md_path)

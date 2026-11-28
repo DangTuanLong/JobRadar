@@ -1,23 +1,48 @@
-"""Pure quantitative metrics for JobRadar Baseline vs Full Ablation Study.
+"""Pure quantitative metrics for 3-way JobRadar Ablation Study.
 
-Ground-Truth Relevance Rule:
-A match item in Top-K is counted as relevant if and only if:
-1. Its `job_title` or `matched_skills` contains at least one keyword from
-   `expected_role_keywords` (case-insensitive word-boundary match), AND
-2. Its `job_level` is compatible with `expected_level` within +/- 1 adjacent
-   career tier along (intern, fresher, junior, mid, senior), e.g. intern<->fresher
-   or fresher<->junior.
+Ground-Truth Graded Relevance Rule:
+- rel = 2: `job_title` or `matched_skills` contains at least one keyword from
+  `expected_role_keywords` AND `job_level` matches `expected_level` exactly (distance == 0).
+- rel = 1: `job_title` or `matched_skills` contains at least one keyword from
+  `expected_role_keywords` AND `job_level` is within +/- 1 adjacent tier along
+  (intern, fresher, junior, mid, senior).
+- rel = 0: specialization keyword missing OR level gap exceeds 1 tier.
 """
 
 from __future__ import annotations
 
+import math
 import re
 import statistics
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .aggregation import aggregate_experiment_metrics
+
 LEVEL_ORDER: tuple[str, ...] = ("intern", "fresher", "junior", "mid", "senior")
 _LEVEL_INDEX: dict[str, int] = {lvl: idx for idx, lvl in enumerate(LEVEL_ORDER)}
+
+__all__ = [
+    "LEVEL_ORDER",
+    "aggregate_experiment_metrics",
+    "graded_relevance",
+    "has_role_keyword_match",
+    "is_level_compatible",
+    "is_match_relevant",
+    "mrr_at_k",
+    "ndcg_at_k",
+    "precision_at_k",
+    "rank_shift_metrics",
+    "web_evidence_coverage_at_k",
+]
+
+
+def _level_distance(job_level: str | None, expected_level: str) -> int | None:
+    norm_job = (job_level or "").strip().lower()
+    norm_exp = expected_level.strip().lower()
+    if norm_job not in _LEVEL_INDEX or norm_exp not in _LEVEL_INDEX:
+        return None
+    return abs(_LEVEL_INDEX[norm_job] - _LEVEL_INDEX[norm_exp])
 
 
 def is_level_compatible(
@@ -27,11 +52,8 @@ def is_level_compatible(
     max_distance: int = 1,
 ) -> bool:
     """Return True when job_level is within +/- max_distance tiers of expected_level."""
-    norm_job = (job_level or "").strip().lower()
-    norm_exp = expected_level.strip().lower()
-    if norm_job not in _LEVEL_INDEX or norm_exp not in _LEVEL_INDEX:
-        return False
-    return abs(_LEVEL_INDEX[norm_job] - _LEVEL_INDEX[norm_exp]) <= max_distance
+    dist = _level_distance(job_level, expected_level)
+    return dist is not None and dist <= max_distance
 
 
 def has_role_keyword_match(
@@ -57,16 +79,27 @@ def has_role_keyword_match(
     return False
 
 
+def graded_relevance(
+    match: Mapping[str, Any],
+    expected_role_keywords: Sequence[str],
+    expected_level: str,
+) -> int:
+    """Return graded relevance score (2=exact level+role, 1=adjacent +/-1 level+role, 0=miss)."""
+    if not has_role_keyword_match(match, expected_role_keywords):
+        return 0
+    dist = _level_distance(match.get("job_level"), expected_level)
+    if dist is None or dist > 1:
+        return 0
+    return 2 if dist == 0 else 1
+
+
 def is_match_relevant(
     match: Mapping[str, Any],
     expected_role_keywords: Sequence[str],
     expected_level: str,
 ) -> bool:
-    """Evaluate ground-truth relevance using both specialization keyword and career tier."""
-    return has_role_keyword_match(match, expected_role_keywords) and is_level_compatible(
-        match.get("job_level"),
-        expected_level,
-    )
+    """Evaluate binary ground-truth relevance (graded_relevance >= 1)."""
+    return graded_relevance(match, expected_role_keywords, expected_level) >= 1
 
 
 def precision_at_k(
@@ -100,6 +133,29 @@ def mrr_at_k(
         if is_match_relevant(item, expected_role_keywords, expected_level):
             return round(1.0 / rank, 4)
     return 0.0
+
+
+def ndcg_at_k(
+    matches: Sequence[Mapping[str, Any]],
+    expected_role_keywords: Sequence[str],
+    expected_level: str,
+    k: int = 5,
+) -> float:
+    """Compute NDCG@K with graded relevance {0, 1, 2} against corpus-ideal k items at rel=2.
+
+    Uses DCG@k = sum_{i=1..min(k,n)} (2**rel_i - 1) / log2(i + 1) divided by
+    IDCG@k = sum_{i=1..k} (2**2 - 1) / log2(i + 1) so missing or merely adjacent
+    matches are penalized consistently against an ideal Top-K of exact-tier matches.
+    """
+    if k <= 0 or not matches:
+        return 0.0
+    dcg = 0.0
+    for rank, item in enumerate(list(matches)[:k], start=1):
+        rel = graded_relevance(item, expected_role_keywords, expected_level)
+        if rel > 0:
+            dcg += ((2**rel) - 1) / math.log2(rank + 1)
+    idcg = sum(((2**2) - 1) / math.log2(rank + 1) for rank in range(1, k + 1))
+    return round(dcg / idcg, 4) if idcg > 0.0 else 0.0
 
 
 def _company_key(match: Mapping[str, Any]) -> str:
@@ -156,86 +212,3 @@ def web_evidence_coverage_at_k(
     top_k = list(matches)[:k]
     covered = sum(1 for item in top_k if bool(item.get("web_evidence")))
     return round(covered / len(top_k), 4)
-
-
-def _mean(values: Sequence[float]) -> float:
-    return round(float(statistics.mean(values)), 4) if values else 0.0
-
-
-def _median(values: Sequence[float]) -> float:
-    return round(float(statistics.median(values)), 4) if values else 0.0
-
-
-def _rel_pct(baseline: float, full: float) -> float:
-    if baseline == 0.0:
-        return 0.0 if full == 0.0 else 100.0
-    return round(((full - baseline) / baseline) * 100.0, 2)
-
-
-def aggregate_experiment_metrics(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Aggregate per-CV records into mean/median Ablation Study summary metrics."""
-    completed = [r for r in records if r.get("status") == "completed"]
-    failed_count = len(records) - len(completed)
-
-    def _vals(key: str) -> list[float]:
-        return [float(r.get(key) or 0.0) for r in completed]
-
-    base_p5, full_p5 = _mean(_vals("baseline_precision_at_5")), _mean(_vals("full_precision_at_5"))
-    base_mrr, full_mrr = _mean(_vals("baseline_mrr_at_5")), _mean(_vals("full_mrr_at_5"))
-    base_top1 = _mean(_vals("baseline_top1_score"))
-    full_top1 = _mean(_vals("full_top1_score"))
-
-    total_full_skills = sum(int(r.get("full_total_skills") or 0) for r in completed)
-    total_gh_verified = sum(int(r.get("github_verified_skills") or 0) for r in completed)
-    gh_ratio = round(total_gh_verified / total_full_skills, 4) if total_full_skills > 0 else 0.0
-
-    base_total_s = _vals("baseline_total_s")
-    full_total_s = _vals("full_total_s")
-
-    return {
-        "total_cvs": len(records),
-        "completed_cvs": len(completed),
-        "failed_cvs": failed_count,
-        "baseline_precision_at_5": base_p5,
-        "full_precision_at_5": full_p5,
-        "precision_at_5_delta": round(full_p5 - base_p5, 4),
-        "precision_at_5_rel_pct": _rel_pct(base_p5, full_p5),
-        "baseline_mrr_at_5": base_mrr,
-        "full_mrr_at_5": full_mrr,
-        "mrr_at_5_delta": round(full_mrr - base_mrr, 4),
-        "mrr_at_5_rel_pct": _rel_pct(base_mrr, full_mrr),
-        "baseline_top1_score_mean": base_top1,
-        "full_top1_score_mean": full_top1,
-        "top1_score_delta": round(full_top1 - base_top1, 4),
-        "top1_score_rel_pct": _rel_pct(base_top1, full_top1),
-        "baseline_web_evidence_top5_ratio": _mean(_vals("baseline_web_evidence_ratio")),
-        "full_web_evidence_top5_ratio": _mean(_vals("full_web_evidence_ratio")),
-        "avg_cv_skills": _mean(_vals("cv_total_skills")),
-        "avg_full_skills": _mean(_vals("full_total_skills")),
-        "avg_github_verified_skills": _mean(_vals("github_verified_skills")),
-        "github_verified_ratio": gh_ratio,
-        "avg_new_github_skills": _mean(_vals("new_github_skills")),
-        "mean_top5_jaccard": _mean(_vals("top5_jaccard")),
-        "mean_new_companies_in_top5": _mean(_vals("new_companies_in_top5")),
-        "mean_rank_delta": _mean(_vals("avg_rank_delta")),
-        "latency_mean_s": {
-            "extraction": _mean(_vals("extraction_s")),
-            "enrichment": _mean(_vals("enrichment_s")),
-            "baseline_embed": _mean(_vals("baseline_embed_s")),
-            "baseline_match": _mean(_vals("baseline_match_s")),
-            "baseline_total": _mean(base_total_s),
-            "full_embed": _mean(_vals("full_embed_s")),
-            "full_match": _mean(_vals("full_match_s")),
-            "full_total": _mean(full_total_s),
-        },
-        "latency_median_s": {
-            "extraction": _median(_vals("extraction_s")),
-            "enrichment": _median(_vals("enrichment_s")),
-            "baseline_embed": _median(_vals("baseline_embed_s")),
-            "baseline_match": _median(_vals("baseline_match_s")),
-            "baseline_total": _median(base_total_s),
-            "full_embed": _median(_vals("full_embed_s")),
-            "full_match": _median(_vals("full_match_s")),
-            "full_total": _median(full_total_s),
-        },
-    }

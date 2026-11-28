@@ -1,4 +1,4 @@
-"""Async repository for pgvector job search RPC and match_results persistence."""
+"""Async repository for pgvector/hybrid job search RPC and match_results persistence."""
 
 from __future__ import annotations
 
@@ -6,20 +6,45 @@ from typing import Any
 
 from supabase import Client
 
+from app.core.constants import (
+    MATCH_HYBRID_RRF_K,
+    MATCH_HYBRID_WEIGHT_FTS,
+    MATCH_HYBRID_WEIGHT_VECTOR,
+    MATCH_RETRIEVAL_MODE_DENSE,
+)
+from app.core.exceptions import AppException
 from app.core.logging import get_logger
+from app.db.repositories.hybrid_query import (
+    build_hybrid_query_text,
+    normalize_retrieval_mode,
+)
 from app.db.supabase_client import execute_supabase_query, get_supabase_client
 
 logger = get_logger(__name__)
 
 TABLE_ANALYSIS_JOBS = "analysis_jobs"
+TABLE_CANDIDATE_PROFILES = "candidate_profiles"
 TABLE_MATCH_RESULTS = "match_results"
 RPC_MATCH_JOB_POSTINGS = "match_job_postings"
+RPC_MATCH_JOB_POSTINGS_HYBRID = "match_job_postings_hybrid"
 DEFAULT_MATCH_THRESHOLD = 0.45
 DEFAULT_MATCH_COUNT = 15
 
+__all__ = [
+    "DEFAULT_MATCH_COUNT",
+    "DEFAULT_MATCH_THRESHOLD",
+    "MatchRepository",
+    "RPC_MATCH_JOB_POSTINGS",
+    "RPC_MATCH_JOB_POSTINGS_HYBRID",
+    "TABLE_ANALYSIS_JOBS",
+    "TABLE_MATCH_RESULTS",
+    "build_hybrid_query_text",
+    "normalize_retrieval_mode",
+]
+
 
 class MatchRepository:
-    """Data access layer for vector job retrieval and match_results."""
+    """Data access layer for vector/hybrid job retrieval and match_results."""
 
     def __init__(self, client: Client | None = None) -> None:
         self._client = client
@@ -28,14 +53,13 @@ class MatchRepository:
     def client(self) -> Client:
         return self._client if self._client is not None else get_supabase_client()
 
-    async def search_job_postings(
+    async def _search_dense_rpc(
         self,
         query_embedding: list[float],
-        match_threshold: float = DEFAULT_MATCH_THRESHOLD,
-        match_count: int = DEFAULT_MATCH_COUNT,
-        filter_level: str | None = None,
+        match_threshold: float,
+        match_count: int,
+        filter_level: str | None,
     ) -> list[dict[str, Any]]:
-        """Retrieve candidate job postings via Supabase pgvector RPC."""
         params: dict[str, Any] = {
             "query_embedding": query_embedding,
             "match_threshold": match_threshold,
@@ -47,6 +71,55 @@ class MatchRepository:
             lambda: self.client.rpc(RPC_MATCH_JOB_POSTINGS, params).execute(),
         )
         return list(response.data or [])
+
+    async def search_job_postings(
+        self,
+        query_embedding: list[float],
+        match_threshold: float = DEFAULT_MATCH_THRESHOLD,
+        match_count: int = DEFAULT_MATCH_COUNT,
+        filter_level: str | None = None,
+        *,
+        query_text: str | None = None,
+        retrieval_mode: str | None = None,
+        rrf_k: int = MATCH_HYBRID_RRF_K,
+        weight_vector: float = MATCH_HYBRID_WEIGHT_VECTOR,
+        weight_fts: float = MATCH_HYBRID_WEIGHT_FTS,
+    ) -> list[dict[str, Any]]:
+        """Retrieve candidate job postings via Hybrid RRF RPC with dense pgvector fallback."""
+        active_mode = normalize_retrieval_mode(retrieval_mode)
+        clean_query_text = (query_text or "").strip()
+
+        if active_mode == MATCH_RETRIEVAL_MODE_DENSE or not clean_query_text:
+            return await self._search_dense_rpc(
+                query_embedding, match_threshold, match_count, filter_level
+            )
+
+        hybrid_params: dict[str, Any] = {
+            "query_embedding": query_embedding,
+            "query_text": clean_query_text,
+            "match_threshold": match_threshold,
+            "match_count": match_count,
+            "filter_level": filter_level,
+            "rrf_k": rrf_k,
+            "weight_vector": weight_vector,
+            "weight_fts": weight_fts,
+        }
+        try:
+            response = await execute_supabase_query(
+                "search_job_postings_hybrid",
+                lambda: self.client.rpc(RPC_MATCH_JOB_POSTINGS_HYBRID, hybrid_params).execute(),
+            )
+            return list(response.data or [])
+        except AppException as exc:
+            logger.warning(
+                "Hybrid RPC %s failed (%s); falling back to dense %s.",
+                RPC_MATCH_JOB_POSTINGS_HYBRID,
+                exc.message,
+                RPC_MATCH_JOB_POSTINGS,
+            )
+            return await self._search_dense_rpc(
+                query_embedding, match_threshold, match_count, filter_level
+            )
 
     async def save_match_results(
         self,
@@ -124,3 +197,61 @@ class MatchRepository:
             ),
         )
         return list(response.data or [])
+
+    async def get_match_detail_for_user(
+        self,
+        match_id: str,
+        user_id: str,
+    ) -> dict[str, Any] | None:
+        """Fetch a single match_result with JD, company, and profile if owned by user_id."""
+        select_query = (
+            "*, "
+            "companies(id, name, website, industry, size_range, location, tech_stack, "
+            "description), "
+            "job_postings(id, title, level, required_skills, nice_to_have_skills, "
+            "description, source_url), "
+            "candidate_profiles(id, user_id, full_name, headline, years_of_experience, "
+            "skills, experiences, external_links, enrichment_summary, profile_summary, updated_at)"
+        )
+        response = await execute_supabase_query(
+            "get_match_detail_for_user",
+            lambda: (
+                self.client.table(TABLE_MATCH_RESULTS)
+                .select(select_query)
+                .eq("id", match_id)
+                .limit(1)
+                .execute()
+            ),
+        )
+        rows = list(response.data or [])
+        if not rows:
+            return None
+
+        row = dict(rows[0])
+        embedded_profile = row.get("candidate_profiles")
+        if isinstance(embedded_profile, dict) and "user_id" in embedded_profile:
+            if str(embedded_profile.get("user_id") or "") != user_id:
+                return None
+            return row
+
+        profile_id = str(row.get("profile_id") or "")
+        if not profile_id:
+            return None
+
+        prof_response = await execute_supabase_query(
+            "verify_match_profile_ownership",
+            lambda: (
+                self.client.table(TABLE_CANDIDATE_PROFILES)
+                .select("*")
+                .eq("id", profile_id)
+                .eq("user_id", user_id)
+                .limit(1)
+                .execute()
+            ),
+        )
+        prof_rows = list(prof_response.data or [])
+        if not prof_rows:
+            return None
+
+        row["candidate_profiles"] = dict(prof_rows[0])
+        return row

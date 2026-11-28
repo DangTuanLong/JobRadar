@@ -19,7 +19,7 @@ from app.core.constants import (
 from app.core.exceptions import AppException
 from app.core.logging import get_logger, reset_job_id, set_job_id
 from app.db.repositories.job_repository import JobRepository
-from app.db.repositories.match_repository import MatchRepository
+from app.db.repositories.match_repository import MatchRepository, build_hybrid_query_text
 from app.db.repositories.profile_repository import ProfileRepository
 from app.services.embedding_service import build_profile_embedding_text, generate_embedding
 from app.services.enrichment.cache import TTLCache
@@ -100,10 +100,12 @@ class MatchingService:
         *,
         profile_data: dict[str, Any] | None = None,
         filter_level: str | None = None,
+        retrieval_mode: str | None = None,
     ) -> list[dict[str, Any]]:
         """Execute hybrid matching graph for a given (job_id, profile_id, user_id)."""
         profile = await self._load_profile(profile_id, user_id, profile_data)
         query_embedding = _parse_embedding(profile.get("embedding"))
+        query_text = build_hybrid_query_text(profile)
 
         if not query_embedding:
             embedding_text = build_profile_embedding_text(profile)
@@ -120,6 +122,8 @@ class MatchingService:
             "user_id": user_id,
             "candidate_profile": profile,
             "query_embedding": query_embedding,
+            "query_text": query_text,
+            "retrieval_mode": retrieval_mode,
             "filter_level": filter_level,
             "warnings": [],
         }

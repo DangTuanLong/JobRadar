@@ -12,11 +12,15 @@ from app.agents.research_helpers import (
     backfill_top_web_evidence,
     fetch_company_evidence_batch,
 )
+from app.agents.retrieval_helpers import (
+    candidate_rank_key,
+    deduplicate_by_company,
+    invoke_job_search,
+)
 from app.agents.state import MatchingAgentState
 from app.agents.tools.tavily_client import tavily_cache
 from app.core.config import settings
 from app.core.constants import (
-    MATCH_MAX_CANDIDATES_FOR_LLM,
     MATCH_MIN_CANDIDATES_BEFORE_FALLBACK,
     MATCH_RETRIEVE_LIMIT,
     MATCH_TAVILY_TOP_COMPANIES,
@@ -27,7 +31,7 @@ from app.core.constants import (
 )
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
-from app.db.repositories.match_repository import MatchRepository
+from app.db.repositories.match_repository import MatchRepository, build_hybrid_query_text
 from app.prompts.matching import MATCHING_SYSTEM_INSTRUCTION, build_matching_user_prompt
 from app.schemas.match import (
     LLMMatchBatchResponse,
@@ -48,26 +52,6 @@ logger = get_logger(__name__)
 def _get_configurable(config: RunnableConfig | None) -> dict[str, Any]:
     configurable = config.get("configurable") if config else None
     return configurable if isinstance(configurable, dict) else {}
-
-
-def _deduplicate_by_company(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep at most one highest-similarity posting per company, capped for LLM context."""
-    ordered = sorted(
-        candidates,
-        key=lambda item: float(item.get("similarity") or 0.0),
-        reverse=True,
-    )
-    selected: list[dict[str, Any]] = []
-    seen_companies: set[str] = set()
-    for item in ordered:
-        company_id = str(item.get("company_id") or "")
-        if not company_id or company_id in seen_companies:
-            continue
-        seen_companies.add(company_id)
-        selected.append(item)
-        if len(selected) >= MATCH_MAX_CANDIDATES_FOR_LLM:
-            break
-    return selected
 
 
 def _clean_skill_list(skills: list[str]) -> list[str]:
@@ -97,7 +81,7 @@ async def retrieve_candidates_node(
     state: MatchingAgentState,
     config: RunnableConfig,
 ) -> dict[str, Any]:
-    """Retrieve matching job postings via pgvector with automatic low-threshold fallback."""
+    """Retrieve matching job postings via Hybrid RRF or pgvector with low-threshold fallback."""
     query_embedding = state.get("query_embedding") or []
     if not query_embedding:
         logger.warning("Skipping retrieval: candidate profile has no query_embedding.")
@@ -107,14 +91,23 @@ async def retrieve_candidates_node(
             "warnings": ["Candidate profile missing embedding vector."],
         }
 
-    cfg_repo = _get_configurable(config).get("match_repo")
+    cfg = _get_configurable(config)
+    cfg_repo = cfg.get("match_repo")
     match_repo: MatchRepository = cfg_repo if cfg_repo is not None else MatchRepository()
     filter_level = state.get("filter_level")
-    raw_candidates = await match_repo.search_job_postings(
+    query_text = (state.get("query_text") or "").strip() or build_hybrid_query_text(
+        state.get("candidate_profile") or {}
+    )
+    retrieval_mode = state.get("retrieval_mode") or cfg.get("retrieval_mode")
+
+    raw_candidates = await invoke_job_search(
+        match_repo,
         query_embedding=query_embedding,
+        query_text=query_text,
         match_threshold=MATCH_VECTOR_THRESHOLD_PRIMARY,
         match_count=MATCH_RETRIEVE_LIMIT,
         filter_level=filter_level,
+        retrieval_mode=retrieval_mode,
     )
 
     used_fallback = False
@@ -125,15 +118,18 @@ async def retrieve_candidates_node(
             MATCH_MIN_CANDIDATES_BEFORE_FALLBACK,
             MATCH_VECTOR_THRESHOLD_FALLBACK,
         )
-        raw_candidates = await match_repo.search_job_postings(
+        raw_candidates = await invoke_job_search(
+            match_repo,
             query_embedding=query_embedding,
+            query_text=query_text,
             match_threshold=MATCH_VECTOR_THRESHOLD_FALLBACK,
             match_count=MATCH_RETRIEVE_LIMIT,
             filter_level=filter_level,
+            retrieval_mode=retrieval_mode,
         )
         used_fallback = True
 
-    diverse_candidates = _deduplicate_by_company(raw_candidates)
+    diverse_candidates = deduplicate_by_company(raw_candidates)
     logger.info(
         "Retrieved %d diverse candidate company posting(s) (fallback=%s).",
         len(diverse_candidates),
@@ -266,13 +262,13 @@ async def format_and_persist_node(
         return {"saved_matches": []}
 
     retrieved_candidates = state.get("retrieved_candidates") or []
-    sim_map = {
-        str(c.get("job_posting_id")): float(c.get("similarity") or 0.0)
+    rank_map = {
+        str(c.get("job_posting_id")): candidate_rank_key(c)[0]
         for c in retrieved_candidates
     }
 
     def _sort_key(m: dict[str, Any]) -> tuple[int, float]:
-        return int(m.get("match_score") or 0), sim_map.get(str(m.get("job_posting_id")), 0.0)
+        return int(m.get("match_score") or 0), rank_map.get(str(m.get("job_posting_id")), 0.0)
 
     top_matches = sorted(evaluated_matches, key=_sort_key, reverse=True)[:MATCH_TOP_RESULTS_TO_SAVE]
     cfg = _get_configurable(config)

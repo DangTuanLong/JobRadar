@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     GEMINI_MATCHING_THINKING_LEVEL: str = "medium"
     GITHUB_TOKEN: str = ""
     TAVILY_API_KEY: str = ""
+    MATCH_RETRIEVAL_MODE: str = "hybrid"
 
     model_config = SettingsConfigDict(
         env_file=".env",
