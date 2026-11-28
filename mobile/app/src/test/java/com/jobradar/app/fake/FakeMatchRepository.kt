@@ -2,6 +2,7 @@ package com.jobradar.app.fake
 
 import com.jobradar.app.core.network.AppResult
 import com.jobradar.app.data.repository.MATCH_NOT_FOUND_CODE
+import com.jobradar.app.domain.model.CvTailorSuggestion
 import com.jobradar.app.domain.model.MatchResult
 import com.jobradar.app.domain.repository.MatchRepository
 
@@ -11,7 +12,11 @@ class FakeMatchRepository : MatchRepository {
         private set
     var getDetailCalls = 0
         private set
+    var tailorCvCalls = 0
+        private set
     var lastForceRefresh = false
+        private set
+    var lastTailorForceRefresh = false
         private set
 
     var matchesProvider: suspend (String, Boolean) -> AppResult<List<MatchResult>> = { _, _ ->
@@ -19,6 +24,10 @@ class FakeMatchRepository : MatchRepository {
     }
 
     var matchDetailProvider: (suspend (String, String) -> AppResult<MatchResult>)? = null
+
+    var tailorCvProvider: suspend (String, Boolean) -> AppResult<CvTailorSuggestion> = { _, _ ->
+        error("tailorCvProvider not configured")
+    }
 
     override suspend fun getMatches(
         jobId: String,
@@ -47,6 +56,15 @@ class FakeMatchRepository : MatchRepository {
 
             is AppResult.Error -> listResult
         }
+    }
+
+    override suspend fun tailorCvForMatch(
+        matchId: String,
+        forceRefresh: Boolean,
+    ): AppResult<CvTailorSuggestion> {
+        tailorCvCalls++
+        lastTailorForceRefresh = forceRefresh
+        return tailorCvProvider(matchId, forceRefresh)
     }
 
     override fun clearCache() = Unit

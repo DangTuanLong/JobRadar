@@ -1,6 +1,7 @@
 package com.jobradar.app.domain.repository
 
 import com.jobradar.app.core.network.AppResult
+import com.jobradar.app.domain.model.CvTailorSuggestion
 import com.jobradar.app.domain.model.MatchResult
 
 interface MatchRepository {
@@ -13,6 +14,11 @@ interface MatchRepository {
         jobId: String,
         matchId: String,
     ): AppResult<MatchResult>
+
+    suspend fun tailorCvForMatch(
+        matchId: String,
+        forceRefresh: Boolean = false,
+    ): AppResult<CvTailorSuggestion>
 
     fun clearCache()
 }

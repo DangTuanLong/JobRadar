@@ -4,7 +4,9 @@ import com.jobradar.app.core.network.AppResult
 import com.jobradar.app.core.network.safeApiCall
 import com.jobradar.app.data.cache.MatchCacheStore
 import com.jobradar.app.data.remote.JobRadarApiService
+import com.jobradar.app.data.remote.dto.TailorCvRequestDto
 import com.jobradar.app.data.remote.dto.toDomain
+import com.jobradar.app.domain.model.CvTailorSuggestion
 import com.jobradar.app.domain.model.MatchResult
 import com.jobradar.app.domain.repository.MatchRepository
 import kotlinx.serialization.json.Json
@@ -70,6 +72,22 @@ class MatchRepositoryImpl @Inject constructor(
             is AppResult.Error -> listResult
         }
     }
+
+    override suspend fun tailorCvForMatch(
+        matchId: String,
+        forceRefresh: Boolean,
+    ): AppResult<CvTailorSuggestion> =
+        when (
+            val result = safeApiCall(json) {
+                apiService.tailorCvForMatch(
+                    matchId = matchId,
+                    request = TailorCvRequestDto(forceRefresh = forceRefresh),
+                )
+            }
+        ) {
+            is AppResult.Success -> AppResult.Success(result.data.toDomain())
+            is AppResult.Error -> result
+        }
 
     override fun clearCache() {
         cacheStore.clear()

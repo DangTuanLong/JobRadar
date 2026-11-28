@@ -201,4 +201,34 @@
     <string name="match_detail_no_matched_skills">Chưa ghi nhận kỹ năng trùng khớp trực tiếp.</string>
     <string name="match_detail_section_web_evidence">Bằng chứng thực tế từ web</string>
     <string name="match_detail_web_evidence_empty">Chưa có nguồn kiểm chứng web bổ sung cho công ty này.</string>
+
+    <!-- What-If score simulator & Grounded CV Tailoring -->
+    <string name="match_detail_whatif_banner_title">Mô phỏng điểm What-If (tức thời)</string>
+    <string name="match_detail_whatif_hint">Chạm vào kỹ năng bên dưới để giả lập bạn đã bổ sung và xem điểm phù hợp thay đổi tức thời.</string>
+    <string name="match_detail_whatif_selected_summary">Đã chọn %1$d/%2$d kỹ năng • Dự kiến %3$d → %4$d/100</string>
+    <string name="match_detail_whatif_delta_badge">+%1$d điểm</string>
+    <string name="match_detail_whatif_skills_delta">%1$d → %2$d/100 (+%3$d)</string>
+    <string name="match_detail_whatif_reset">Đặt lại</string>
+    <string name="match_detail_tailor_section_title">Tối ưu CV cho vị trí này</string>
+    <string name="match_detail_tailor_section_desc">AI gợi ý viết lại câu mô tả CV sát với JD dựa hoàn toàn trên kinh nghiệm và dự án GitHub có thật của bạn.</string>
+    <string name="match_detail_tailor_cta">Gợi ý viết lại CV ngay</string>
+    <string name="match_detail_tailor_refresh">Tạo gợi ý mới</string>
+    <string name="match_detail_tailor_loading">Đang đối chiếu CV, GitHub và yêu cầu JD…</string>
+    <string name="match_detail_tailor_error">Không thể tạo gợi ý tối ưu CV lúc này. Vui lòng thử lại.</string>
+    <string name="match_detail_tailor_empty_bullets">Chưa có câu CV nào đủ bằng chứng xác thực để đề xuất viết lại.</string>
+    <string name="match_detail_tailor_section_experience">Kinh nghiệm</string>
+    <string name="match_detail_tailor_section_project">Dự án</string>
+    <string name="match_detail_tailor_section_summary">Tóm tắt</string>
+    <string name="match_detail_tailor_source_cv">Từ CV gốc</string>
+    <string name="match_detail_tailor_source_github">Đã xác thực GitHub</string>
+    <string name="match_detail_tailor_original_label">Bản gốc</string>
+    <string name="match_detail_tailor_rewritten_label">Bản gợi ý tối ưu</string>
+    <string name="match_detail_tailor_show_evidence">Xem bằng chứng gốc</string>
+    <string name="match_detail_tailor_hide_evidence">Ẩn bằng chứng gốc</string>
+    <string name="match_detail_tailor_evidence_ref">Nguồn: %1$s</string>
+    <string name="match_detail_tailor_copy">Sao chép</string>
+    <string name="match_detail_tailor_copied">Đã sao chép câu tối ưu vào bộ nhớ tạm</string>
+    <string name="match_detail_tailor_projects_title">Đề xuất nâng cấp dự án cho kỹ năng thiếu</string>
+    <string name="match_detail_tailor_project_repo">Repo tham chiếu: %1$s</string>
+    <string name="match_detail_tailor_project_effort">Thời gian dự kiến: %1$s</string>
 </resources>

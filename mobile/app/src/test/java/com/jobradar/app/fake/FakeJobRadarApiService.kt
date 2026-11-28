@@ -7,6 +7,8 @@ import com.jobradar.app.data.remote.dto.CandidateProfileDto
 import com.jobradar.app.data.remote.dto.CandidateProfileUpdateRequestDto
 import com.jobradar.app.data.remote.dto.HealthDto
 import com.jobradar.app.data.remote.dto.MatchResultDto
+import com.jobradar.app.data.remote.dto.TailorCvRequestDto
+import com.jobradar.app.data.remote.dto.TailorCvResponseDto
 import okhttp3.MultipartBody
 import retrofit2.Response
 
@@ -31,6 +33,12 @@ class FakeJobRadarApiService : JobRadarApiService {
     var getMatchesCalls = 0
         private set
     var lastMatchesJobId: String? = null
+        private set
+    var tailorCvCalls = 0
+        private set
+    var lastTailorMatchId: String? = null
+        private set
+    var lastTailorRequest: TailorCvRequestDto? = null
         private set
 
     private val queuedPollResponses = ArrayDeque<suspend (String) -> Response<ApiResponse<AnalysisJobDto>>>()
@@ -57,6 +65,10 @@ class FakeJobRadarApiService : JobRadarApiService {
 
     var getMatchesHandler: suspend (String) -> Response<ApiResponse<List<MatchResultDto>>> = {
         error("getMatchesHandler not configured")
+    }
+
+    var tailorCvHandler: suspend (String, TailorCvRequestDto) -> Response<ApiResponse<TailorCvResponseDto>> = { _, _ ->
+        error("tailorCvHandler not configured")
     }
 
     fun enqueuePollResponses(vararg responses: suspend (String) -> Response<ApiResponse<AnalysisJobDto>>) {
@@ -104,5 +116,15 @@ class FakeJobRadarApiService : JobRadarApiService {
         getMatchesCalls++
         lastMatchesJobId = jobId
         return getMatchesHandler(jobId)
+    }
+
+    override suspend fun tailorCvForMatch(
+        matchId: String,
+        request: TailorCvRequestDto,
+    ): Response<ApiResponse<TailorCvResponseDto>> {
+        tailorCvCalls++
+        lastTailorMatchId = matchId
+        lastTailorRequest = request
+        return tailorCvHandler(matchId, request)
     }
 }

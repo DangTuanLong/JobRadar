@@ -38,7 +38,10 @@ private const val MAX_SCORE_FLOAT = 100f
 fun MatchDetailHeaderCard(
     match: MatchResult,
     modifier: Modifier = Modifier,
+    projectedScore: Int = match.matchScore,
 ) {
+    val hasProjectedBoost = projectedScore > match.matchScore
+    val displayedScore = if (hasProjectedBoost) projectedScore else match.matchScore
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -79,15 +82,37 @@ fun MatchDetailHeaderCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (hasProjectedBoost) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                 ) {
-                    Text(
-                        text = stringResource(R.string.match_detail_score_out_of, match.matchScore),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                    Column(
+                        horizontalAlignment = Alignment.End,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.match_detail_score_out_of, displayedScore),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (hasProjectedBoost) {
+                                MaterialTheme.colorScheme.onTertiary
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary
+                            },
+                        )
+                        if (hasProjectedBoost) {
+                            Text(
+                                text = stringResource(
+                                    R.string.match_detail_whatif_delta_badge,
+                                    projectedScore - match.matchScore,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiary,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -122,6 +147,7 @@ fun MatchDetailHeaderCard(
 fun ScoreBreakdownCard(
     breakdown: ScoreBreakdown,
     modifier: Modifier = Modifier,
+    projectedSkillsScore: Int = breakdown.skills,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -142,6 +168,7 @@ fun ScoreBreakdownCard(
             ScorePillarRow(
                 label = stringResource(R.string.match_detail_pillar_skills),
                 score = breakdown.skills,
+                projectedScore = projectedSkillsScore,
             )
             ScorePillarRow(
                 label = stringResource(R.string.match_detail_pillar_experience),
@@ -159,7 +186,20 @@ fun ScoreBreakdownCard(
 private fun ScorePillarRow(
     label: String,
     score: Int,
+    projectedScore: Int = score,
 ) {
+    val isBoosted = projectedScore > score
+    val displayed = if (isBoosted) projectedScore else score
+    val scoreText = if (isBoosted) {
+        stringResource(
+            R.string.match_detail_whatif_skills_delta,
+            score,
+            projectedScore,
+            projectedScore - score,
+        )
+    } else {
+        stringResource(R.string.match_detail_score_out_of, score)
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -172,14 +212,23 @@ private fun ScorePillarRow(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = stringResource(R.string.match_detail_score_out_of, score),
+                text = scoreText,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (isBoosted) {
+                    MaterialTheme.colorScheme.tertiary
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
         LinearProgressIndicator(
-            progress = { (score / MAX_SCORE_FLOAT).coerceIn(0f, 1f) },
+            progress = { (displayed / MAX_SCORE_FLOAT).coerceIn(0f, 1f) },
+            color = if (isBoosted) {
+                MaterialTheme.colorScheme.tertiary
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
             modifier = Modifier.fillMaxWidth(),
         )
     }

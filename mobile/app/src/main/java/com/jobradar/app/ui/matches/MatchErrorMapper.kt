@@ -23,6 +23,13 @@ fun mapMatchErrorMessageRes(
     NetworkErrorCodes.UNAUTHORIZED,
     -> R.string.upload_error_session_expired
 
+    "AI_RATE_LIMITED" -> R.string.upload_error_ai_rate_limited
+
+    "AI_SERVICE_UNAVAILABLE",
+    "AI_SERVICE_ERROR",
+    "CV_TAILOR_PARSE_FAILED",
+    -> R.string.upload_error_ai_service
+
     NetworkErrorCodes.NETWORK_ERROR,
     NetworkErrorCodes.TIMEOUT,
     -> R.string.auth_error_network

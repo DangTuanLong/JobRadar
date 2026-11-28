@@ -1,5 +1,7 @@
 package com.jobradar.app.ui.matches.detail
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,12 +30,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.content.getSystemService
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jobradar.app.R
@@ -42,6 +46,8 @@ import com.jobradar.app.domain.model.ScoreBreakdown
 import com.jobradar.app.domain.model.WebEvidence
 import com.jobradar.app.domain.model.isSafeWebUrl
 import com.jobradar.app.ui.matches.MatchesErrorState
+import com.jobradar.app.ui.matches.components.CvTailorDiffSection
+import com.jobradar.app.ui.matches.components.WhatIfSimulatorCard
 import com.jobradar.app.ui.theme.JobRadarTheme
 import kotlinx.coroutines.launch
 import java.util.logging.Level
@@ -58,6 +64,7 @@ fun MatchDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
     val resources = LocalResources.current
     val uriHandler = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
@@ -72,13 +79,23 @@ fun MatchDetailScreen(
             runCatching { uriHandler.openUri(safeUrl) }.onFailure { err ->
                 logger.log(Level.WARNING, "Unable to open URL in browser", err)
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar(resources.getString(R.string.profile_error_open_link))
+                    snackbarHostState.showSnackbar(
+                        resources.getString(R.string.profile_error_open_link),
+                    )
                 }
             }
         } else {
             coroutineScope.launch {
                 snackbarHostState.showSnackbar(resources.getString(R.string.profile_error_open_link))
             }
+        }
+    }
+
+    val copyToClipboard: (String) -> Unit = { textToCopy ->
+        val clipboardManager = context.getSystemService<ClipboardManager>()
+        clipboardManager?.setPrimaryClip(ClipData.newPlainText("JobRadar CV", textToCopy))
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar(resources.getString(R.string.match_detail_tailor_copied))
         }
     }
 
@@ -112,7 +129,9 @@ fun MatchDetailScreen(
                         IconButton(onClick = { openSafeUrl(website) }) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                contentDescription = stringResource(R.string.match_detail_open_website),
+                                contentDescription = stringResource(
+                                    R.string.match_detail_open_website,
+                                ),
                             )
                         }
                     }
@@ -124,6 +143,11 @@ fun MatchDetailScreen(
             uiState = uiState,
             onOpenUrl = openSafeUrl,
             onRetry = viewModel::loadDetail,
+            onToggleMissingSkill = viewModel::toggleSimulatedSkill,
+            onResetSimulation = viewModel::clearSimulatedSkills,
+            onRequestTailor = { viewModel.requestCvTailoring(forceRefresh = false) },
+            onRefreshTailor = { viewModel.requestCvTailoring(forceRefresh = true) },
+            onCopyText = copyToClipboard,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -135,6 +159,11 @@ fun MatchDetailContent(
     onOpenUrl: (String) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleMissingSkill: (String) -> Unit = {},
+    onResetSimulation: () -> Unit = {},
+    onRequestTailor: () -> Unit = {},
+    onRefreshTailor: () -> Unit = {},
+    onCopyText: (String) -> Unit = {},
 ) {
     when (uiState) {
         MatchDetailUiState.Loading -> Box(
@@ -160,12 +189,28 @@ fun MatchDetailContent(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                MatchDetailHeaderCard(match = match)
-                ScoreBreakdownCard(breakdown = match.scoreBreakdown)
+                MatchDetailHeaderCard(
+                    match = match,
+                    projectedScore = uiState.projectedScore,
+                )
+                ScoreBreakdownCard(
+                    breakdown = match.scoreBreakdown,
+                    projectedSkillsScore = uiState.whatIfProjection.projectedSkillsScore,
+                )
                 AiReasoningCard(reasoning = match.reasoning)
-                SkillGapCard(
+                WhatIfSimulatorCard(
                     matchedSkills = match.matchedSkills,
                     missingSkills = match.missingSkills,
+                    simulatedLearnedSkills = uiState.simulatedLearnedSkills,
+                    projection = uiState.whatIfProjection,
+                    onToggleMissingSkill = onToggleMissingSkill,
+                    onResetSimulation = onResetSimulation,
+                )
+                CvTailorDiffSection(
+                    tailorState = uiState.tailorState,
+                    onRequestTailor = onRequestTailor,
+                    onRefreshTailor = onRefreshTailor,
+                    onCopyText = onCopyText,
                 )
                 WebEvidenceCard(
                     evidence = match.webEvidence,
@@ -198,12 +243,12 @@ private fun MatchDetailLoadedPreview() {
         scoreBreakdown = ScoreBreakdown(skills = 92, experience = 80, projects = 88),
         matchedSkills = listOf("Kotlin", "Jetpack Compose", "Coroutines", "Hilt"),
         missingSkills = listOf("Ktor Client", "CI/CD Fastlane"),
-        reasoning = "Hồ sơ của bạn đáp ứng tốt nền tảng Kotlin và Jetpack Compose, đồng thời dự án GitHub chứng minh kinh nghiệm thực tế.",
+        reasoning = "Hồ sơ đáp ứng tốt Kotlin và Jetpack Compose, đồng thời dự án GitHub chứng minh kinh nghiệm thực tế.",
         webEvidence = listOf(
             WebEvidence(
                 title = "MoMo Engineering — Mobile Tech Stack 2026",
                 url = "https://momo.vn/tech-blog",
-                snippet = "Ứng dụng Android sử dụng Kotlin, Jetpack Compose và Clean Architecture cho các luồng thanh toán.",
+                snippet = "Ứng dụng Android sử dụng Kotlin, Jetpack Compose và Clean Architecture.",
             ),
         ),
         createdAt = null,

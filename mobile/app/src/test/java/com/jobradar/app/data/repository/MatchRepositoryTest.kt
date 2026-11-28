@@ -3,10 +3,15 @@ package com.jobradar.app.data.repository
 import com.jobradar.app.core.network.ApiResponse
 import com.jobradar.app.core.network.AppResult
 import com.jobradar.app.data.cache.MatchCacheStore
+import com.jobradar.app.data.remote.dto.GroundedBulletRewriteDto
 import com.jobradar.app.data.remote.dto.MatchResultDto
+import com.jobradar.app.data.remote.dto.ProjectUpgradeSuggestionDto
 import com.jobradar.app.data.remote.dto.ScoreBreakdownDto
+import com.jobradar.app.data.remote.dto.TailorCvResponseDto
 import com.jobradar.app.data.remote.dto.WebEvidenceDto
 import com.jobradar.app.data.remote.dto.toDomain
+import com.jobradar.app.domain.model.BulletSection
+import com.jobradar.app.domain.model.TailorEvidenceSource
 import com.jobradar.app.fake.FakeJobRadarApiService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -127,6 +132,63 @@ class MatchRepositoryTest {
             repository.getMatches("job-2")
             assertEquals(3, apiService.getMatchesCalls)
             assertFalse(sampleDto("m-unsafe", 50, 50, url = "javascript:alert(1)").toDomain().webEvidence.first().isSafeHttpUrl)
+        }
+
+    @Test
+    fun `tailorCvForMatch maps DTO fields and propagates backend errors`() =
+        runTest(testDispatcher) {
+            apiService.tailorCvHandler = { matchId, request ->
+                assertEquals("m-9", matchId)
+                assertTrue(request.forceRefresh)
+                Response.success(
+                    ApiResponse(
+                        success = true,
+                        data = TailorCvResponseDto(
+                            matchId = "m-9",
+                            companyName = "MoMo",
+                            jobTitle = "Android Developer",
+                            rewrittenBullets = listOf(
+                                GroundedBulletRewriteDto(
+                                    section = "project",
+                                    originalText = "Built FoodieNow",
+                                    rewrittenText = "Phát triển ứng dụng FoodieNow với Hilt.",
+                                    highlightedKeywords = listOf("Hilt"),
+                                    evidenceSource = "github_repo",
+                                    evidenceRef = "github:FoodieNow",
+                                    evidenceExcerpt = "Modular app built with Kotlin and Hilt",
+                                    groundingVerified = true,
+                                ),
+                            ),
+                            projectRecommendations = listOf(
+                                ProjectUpgradeSuggestionDto(
+                                    title = "Thêm Ktor Client",
+                                    targetSkills = listOf("Ktor"),
+                                    description = "Bổ sung Ktor Client cho tầng mạng.",
+                                    referenceRepo = "github:FoodieNow",
+                                    estimatedEffort = "2 ngày",
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            }
+
+            val success = repository.tailorCvForMatch("m-9", forceRefresh = true)
+            assertTrue(success is AppResult.Success)
+            val data = (success as AppResult.Success).data
+            assertEquals("MoMo", data.companyName)
+            assertEquals(BulletSection.PROJECT, data.rewrittenBullets.first().section)
+            assertEquals(TailorEvidenceSource.GITHUB_REPO, data.rewrittenBullets.first().evidenceSource)
+            assertTrue(data.rewrittenBullets.first().groundingVerified)
+            assertEquals(1, data.projectRecommendations.size)
+
+            val rateErrJson = """{"success":false,"data":null,"error":{"code":"AI_RATE_LIMITED","message":"Busy"}}"""
+            apiService.tailorCvHandler = { _, _ ->
+                Response.error(429, rateErrJson.toResponseBody("application/json".toMediaType()))
+            }
+            val failure = repository.tailorCvForMatch("m-9", forceRefresh = false)
+            assertTrue(failure is AppResult.Error)
+            assertEquals("AI_RATE_LIMITED", (failure as AppResult.Error).code)
         }
 
     private fun sampleDto(

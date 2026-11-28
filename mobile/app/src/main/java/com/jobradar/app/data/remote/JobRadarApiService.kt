@@ -6,6 +6,8 @@ import com.jobradar.app.data.remote.dto.CandidateProfileDto
 import com.jobradar.app.data.remote.dto.CandidateProfileUpdateRequestDto
 import com.jobradar.app.data.remote.dto.HealthDto
 import com.jobradar.app.data.remote.dto.MatchResultDto
+import com.jobradar.app.data.remote.dto.TailorCvRequestDto
+import com.jobradar.app.data.remote.dto.TailorCvResponseDto
 import okhttp3.MultipartBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -51,4 +53,10 @@ interface JobRadarApiService {
     suspend fun getMatches(
         @Query("job_id") jobId: String,
     ): Response<ApiResponse<List<MatchResultDto>>>
+
+    @POST("matches/{match_id}/tailor-cv")
+    suspend fun tailorCvForMatch(
+        @Path("match_id") matchId: String,
+        @Body request: TailorCvRequestDto = TailorCvRequestDto(),
+    ): Response<ApiResponse<TailorCvResponseDto>>
 }
