@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     GITHUB_TOKEN: str = ""
     TAVILY_API_KEY: str = ""
     MATCH_RETRIEVAL_MODE: str = "hybrid"
+    JOB_SYNC_SECRET: str = ""
+
+    @property
+    def job_sync_secret(self) -> str:
+        return self.JOB_SYNC_SECRET
 
     model_config = SettingsConfigDict(
         env_file=".env",
