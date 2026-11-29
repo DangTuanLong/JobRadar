@@ -1,0 +1,112 @@
+name: Scheduled JD Sync (Round-Robin)
+
+on:
+  schedule:
+    # 03:15 AM Vietnam Time (UTC+7) every Wednesday & Saturday (20:15 UTC Tue & Fri)
+    - cron: "15 20 * * 2,5"
+  workflow_dispatch:
+    inputs:
+      max_companies:
+        description: "Number of companies to scan in this Round-Robin batch (1-20)"
+        required: false
+        default: "6"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jd-sync-cron
+  cancel-in-progress: false
+
+jobs:
+  trigger-jd-sync:
+    name: Trigger Backend Round-Robin JD Sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Validate configuration and inputs
+        id: config
+        env:
+          BACKEND_BASE_URL: ${{ secrets.BACKEND_BASE_URL }}
+          JOB_SYNC_SECRET: ${{ secrets.JOB_SYNC_SECRET }}
+          INPUT_MAX_COMPANIES: ${{ github.event.inputs.max_companies }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${BACKEND_BASE_URL}" || -z "${JOB_SYNC_SECRET}" ]]; then
+            if [[ "${EVENT_NAME}" == "schedule" ]]; then
+              echo "::notice::BACKEND_BASE_URL or JOB_SYNC_SECRET not set; skipping scheduled JD sync."
+              echo "configured=false" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+            echo "::error::Missing required GitHub Secrets: BACKEND_BASE_URL and/or JOB_SYNC_SECRET."
+            exit 1
+          fi
+
+          MAX_COMPANIES="${INPUT_MAX_COMPANIES:-6}"
+          if ! [[ "${MAX_COMPANIES}" =~ ^[0-9]+$ ]] || (( MAX_COMPANIES < 1 || MAX_COMPANIES > 20 )); then
+            echo "::error::Invalid max_companies='${MAX_COMPANIES}'. Must be an integer between 1 and 20."
+            exit 1
+          fi
+
+          echo "configured=true" >> "${GITHUB_OUTPUT}"
+          echo "max_companies=${MAX_COMPANIES}" >> "${GITHUB_OUTPUT}"
+
+      - name: Wake up Backend via GET /api/v1/health
+        if: steps.config.outputs.configured == 'true'
+        env:
+          BACKEND_BASE_URL: ${{ secrets.BACKEND_BASE_URL }}
+        run: |
+          set -euo pipefail
+          BASE_URL="${BACKEND_BASE_URL%/}"
+          HEALTH_URL="${BASE_URL}/api/v1/health"
+
+          for attempt in 1 2 3; do
+            HTTP_CODE="$(curl --silent --show-error --max-time 20 -o /dev/null -w "%{http_code}" "${HEALTH_URL}" || true)"
+            echo "Health check attempt ${attempt}/3 -> HTTP ${HTTP_CODE}"
+            if [[ "${HTTP_CODE}" == "200" ]]; then
+              exit 0
+            fi
+            if (( attempt < 3 )); then
+              echo "Backend may be waking from cold start; retrying in 15s..."
+              sleep 15
+            fi
+          done
+
+          echo "::error::Backend health check failed after 3 attempts."
+          exit 1
+
+      - name: Trigger POST /api/v1/internal/jobs/sync
+        if: steps.config.outputs.configured == 'true'
+        env:
+          BACKEND_BASE_URL: ${{ secrets.BACKEND_BASE_URL }}
+          JOB_SYNC_SECRET: ${{ secrets.JOB_SYNC_SECRET }}
+          MAX_COMPANIES: ${{ steps.config.outputs.max_companies }}
+        run: |
+          set -euo pipefail
+          BASE_URL="${BACKEND_BASE_URL%/}"
+          SYNC_URL="${BASE_URL}/api/v1/internal/jobs/sync"
+          BODY_FILE="$(mktemp)"
+          trap 'rm -f "${BODY_FILE}"' EXIT
+
+          HTTP_CODE="$(
+            curl --silent --show-error --max-time 30 \
+              -X POST "${SYNC_URL}" \
+              -H "Content-Type: application/json" \
+              -H "X-Job-Secret: ${JOB_SYNC_SECRET}" \
+              -d "{\"max_companies\": ${MAX_COMPANIES}}" \
+              -o "${BODY_FILE}" \
+              -w "%{http_code}"
+          )"
+
+          echo "Sync trigger response HTTP ${HTTP_CODE}:"
+          cat "${BODY_FILE}"
+          echo ""
+
+          if [[ "${HTTP_CODE}" != "202" ]]; then
+            echo "::error::Expected HTTP 202 Accepted from /api/v1/internal/jobs/sync, got ${HTTP_CODE}."
+            exit 1
+          fi
