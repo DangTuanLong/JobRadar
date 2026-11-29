@@ -5,7 +5,9 @@ import com.jobradar.app.data.remote.JobRadarApiService
 import com.jobradar.app.data.remote.dto.AnalysisJobDto
 import com.jobradar.app.data.remote.dto.CandidateProfileDto
 import com.jobradar.app.data.remote.dto.CandidateProfileUpdateRequestDto
+import com.jobradar.app.data.remote.dto.CreateInterviewSessionRequestDto
 import com.jobradar.app.data.remote.dto.HealthDto
+import com.jobradar.app.data.remote.dto.InterviewSessionDto
 import com.jobradar.app.data.remote.dto.MatchResultDto
 import com.jobradar.app.data.remote.dto.TailorCvRequestDto
 import com.jobradar.app.data.remote.dto.TailorCvResponseDto
@@ -71,6 +73,14 @@ class FakeJobRadarApiService : JobRadarApiService {
         error("tailorCvHandler not configured")
     }
 
+    var createInterviewHandler: suspend (CreateInterviewSessionRequestDto) -> Response<ApiResponse<InterviewSessionDto>> = {
+        error("createInterviewHandler not configured")
+    }
+
+    var getInterviewHandler: suspend (String) -> Response<ApiResponse<InterviewSessionDto>> = {
+        error("getInterviewHandler not configured")
+    }
+
     fun enqueuePollResponses(vararg responses: suspend (String) -> Response<ApiResponse<AnalysisJobDto>>) {
         responses.forEach { queuedPollResponses.addLast(it) }
     }
@@ -127,4 +137,12 @@ class FakeJobRadarApiService : JobRadarApiService {
         lastTailorRequest = request
         return tailorCvHandler(matchId, request)
     }
+
+    override suspend fun createInterviewSession(
+        request: CreateInterviewSessionRequestDto,
+    ): Response<ApiResponse<InterviewSessionDto>> = createInterviewHandler(request)
+
+    override suspend fun getInterviewSession(
+        sessionId: String,
+    ): Response<ApiResponse<InterviewSessionDto>> = getInterviewHandler(sessionId)
 }

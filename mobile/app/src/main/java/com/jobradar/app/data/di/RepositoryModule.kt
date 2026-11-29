@@ -7,6 +7,7 @@ import com.jobradar.app.data.local.AnalysisPreferencesDataStore
 import com.jobradar.app.data.repository.AnalysisRepositoryImpl
 import com.jobradar.app.data.repository.AuthRepositoryImpl
 import com.jobradar.app.data.repository.HealthRepositoryImpl
+import com.jobradar.app.data.repository.InterviewRepositoryImpl
 import com.jobradar.app.data.repository.MatchRepositoryImpl
 import com.jobradar.app.data.repository.ProfileRepositoryImpl
 import com.jobradar.app.data.repository.SupabaseAuthGateway
@@ -16,6 +17,7 @@ import com.jobradar.app.domain.repository.AnalysisSessionStorage
 import com.jobradar.app.domain.repository.AuthRepository
 import com.jobradar.app.domain.repository.DocumentFileInspector
 import com.jobradar.app.domain.repository.HealthRepository
+import com.jobradar.app.domain.repository.InterviewRepository
 import com.jobradar.app.domain.repository.MatchRepository
 import com.jobradar.app.domain.repository.ProfileRepository
 import dagger.Binds
@@ -67,4 +69,8 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindMatchRepository(impl: MatchRepositoryImpl): MatchRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindInterviewRepository(impl: InterviewRepositoryImpl): InterviewRepository
 }

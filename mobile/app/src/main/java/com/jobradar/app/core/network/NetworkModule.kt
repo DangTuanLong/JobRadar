@@ -19,7 +19,10 @@ import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
+import javax.inject.Named
 import javax.inject.Singleton
+
+const val SSE_CLIENT_QUALIFIER = "sse"
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -67,6 +70,17 @@ object NetworkModule {
                     addInterceptor(logging)
                 }
             }
+            .build()
+
+    @Provides
+    @Singleton
+    @Named(SSE_CLIENT_QUALIFIER)
+    fun provideSseOkHttpClient(authInterceptor: AuthInterceptor): OkHttpClient =
+        OkHttpClient.Builder()
+            .connectTimeout(NetworkConstants.CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .writeTimeout(NetworkConstants.WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .addInterceptor(authInterceptor)
             .build()
 
     @Provides

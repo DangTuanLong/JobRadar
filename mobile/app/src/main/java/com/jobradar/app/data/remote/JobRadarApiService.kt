@@ -4,7 +4,9 @@ import com.jobradar.app.core.network.ApiResponse
 import com.jobradar.app.data.remote.dto.AnalysisJobDto
 import com.jobradar.app.data.remote.dto.CandidateProfileDto
 import com.jobradar.app.data.remote.dto.CandidateProfileUpdateRequestDto
+import com.jobradar.app.data.remote.dto.CreateInterviewSessionRequestDto
 import com.jobradar.app.data.remote.dto.HealthDto
+import com.jobradar.app.data.remote.dto.InterviewSessionDto
 import com.jobradar.app.data.remote.dto.MatchResultDto
 import com.jobradar.app.data.remote.dto.TailorCvRequestDto
 import com.jobradar.app.data.remote.dto.TailorCvResponseDto
@@ -59,4 +61,14 @@ interface JobRadarApiService {
         @Path("match_id") matchId: String,
         @Body request: TailorCvRequestDto = TailorCvRequestDto(),
     ): Response<ApiResponse<TailorCvResponseDto>>
+
+    @POST("interviews/sessions")
+    suspend fun createInterviewSession(
+        @Body request: CreateInterviewSessionRequestDto,
+    ): Response<ApiResponse<InterviewSessionDto>>
+
+    @GET("interviews/sessions/{session_id}")
+    suspend fun getInterviewSession(
+        @Path("session_id") sessionId: String,
+    ): Response<ApiResponse<InterviewSessionDto>>
 }

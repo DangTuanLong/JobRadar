@@ -14,6 +14,7 @@ import androidx.navigation.compose.rememberNavController
 import com.jobradar.app.domain.model.AuthSessionState
 import com.jobradar.app.ui.auth.LoginScreen
 import com.jobradar.app.ui.auth.RegisterScreen
+import com.jobradar.app.ui.interview.InterviewScreen
 import com.jobradar.app.ui.main.MainShellScreen
 import com.jobradar.app.ui.matches.detail.MatchDetailScreen
 import com.jobradar.app.ui.splash.SplashScreen
@@ -61,6 +62,24 @@ fun JobRadarNavGraph(
         }
         composable<MatchDetailRoute> {
             MatchDetailScreen(
+                onNavigateBack = {
+                    navController.popBackStack()
+                },
+                onStartMockInterview = { matchId, companyName, jobTitle ->
+                    navController.navigate(
+                        MockInterviewRoute(
+                            matchId = matchId,
+                            companyName = companyName,
+                            jobTitle = jobTitle,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+        composable<MockInterviewRoute> {
+            InterviewScreen(
                 onNavigateBack = {
                     navController.popBackStack()
                 },

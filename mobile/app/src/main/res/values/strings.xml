@@ -231,4 +231,44 @@
     <string name="match_detail_tailor_projects_title">Đề xuất nâng cấp dự án cho kỹ năng thiếu</string>
     <string name="match_detail_tailor_project_repo">Repo tham chiếu: %1$s</string>
     <string name="match_detail_tailor_project_effort">Thời gian dự kiến: %1$s</string>
+
+    <!-- AI Mock Interview (SSE + Native Voice + 3-Pillar Rubric) -->
+    <string name="match_detail_interview_section_title">Phỏng vấn thử AI cá nhân hóa</string>
+    <string name="match_detail_interview_section_desc">Luyện tập 5 câu hỏi thực chiến xoay quanh dự án GitHub của bạn và các kỹ năng JD yêu cầu, hỗ trợ trả lời bằng giọng nói.</string>
+    <string name="match_detail_interview_cta">Luyện phỏng vấn AI cho vị trí này</string>
+    <string name="interview_screen_title">Phỏng vấn thử AI</string>
+    <string name="interview_turn_progress">Câu %1$d/%2$d</string>
+    <string name="interview_status_completed">Đã hoàn thành</string>
+    <string name="interview_loading_session">Đang chuẩn bị câu hỏi phỏng vấn theo hồ sơ &amp; JD…</string>
+    <string name="interview_role_interviewer">Tech Lead AI</string>
+    <string name="interview_role_candidate">Bạn</string>
+    <string name="interview_streaming_label">Đang phản hồi…</string>
+    <string name="interview_feedback_good">Rất tốt</string>
+    <string name="interview_feedback_partial">Khá ổn</string>
+    <string name="interview_feedback_weak">Cần cải thiện</string>
+    <string name="interview_input_placeholder">Nhập câu trả lời hoặc bấm Micro để nói…</string>
+    <string name="interview_voice_listening">Đang nghe tiếng Việt… Bạn có thể chỉnh sửa trước khi gửi</string>
+    <string name="interview_voice_mode_badge">Đang dùng giọng nói (có thể sửa tay)</string>
+    <string name="interview_voice_start_cd">Bắt đầu nhập bằng giọng nói</string>
+    <string name="interview_voice_stop_cd">Dừng ghi âm giọng nói</string>
+    <string name="interview_send_cd">Gửi câu trả lời</string>
+    <string name="interview_send_label">Gửi câu trả lời</string>
+    <string name="interview_voice_permission_denied">Bạn chưa cấp quyền Micro. Bạn vẫn có thể gõ câu trả lời trực tiếp.</string>
+    <string name="interview_voice_unavailable">Thiết bị không hỗ trợ dịch vụ nhận diện giọng nói. Vui lòng nhập văn bản.</string>
+    <string name="interview_voice_error_no_match">Chưa nghe rõ câu trả lời. Hãy thử nói lại hoặc chỉnh sửa trực tiếp.</string>
+    <string name="interview_voice_error_generic">Không thể nhận diện giọng nói lúc này. Bạn có thể gõ câu trả lời bình thường.</string>
+    <string name="interview_error_start">Không thể khởi tạo phiên phỏng vấn thử. Vui lòng thử lại.</string>
+    <string name="interview_error_stream">Mất kết nối luồng phỏng vấn AI. Câu trả lời của bạn đã được giữ lại, hãy thử gửi lại.</string>
+    <string name="interview_error_rate_limited">Hệ thống AI đang quá tải tạm thời. Vui lòng chờ vài giây rồi thử lại.</string>
+    <string name="interview_error_already_completed">Phiên phỏng vấn này đã hoàn thành.</string>
+    <string name="interview_error_empty_answer">Vui lòng nhập hoặc nói câu trả lời tối thiểu 2 ký tự.</string>
+    <string name="interview_rubric_title">Đánh giá tổng kết (Rubric 3 trụ cột)</string>
+    <string name="interview_rubric_overall_label">Điểm tổng kết</string>
+    <string name="interview_rubric_fundamentals">Kiến thức nền tảng (35%%)</string>
+    <string name="interview_rubric_project_depth">Thực chiến dự án (40%%)</string>
+    <string name="interview_rubric_communication">Tư duy &amp; Giao tiếp (25%%)</string>
+    <string name="interview_rubric_strengths">Điểm mạnh nổi bật</string>
+    <string name="interview_rubric_improvements">Điểm cần cải thiện</string>
+    <string name="interview_rubric_topics">Chủ đề nên ôn tập</string>
+    <string name="interview_action_practice_again">Luyện phiên mới</string>
 </resources>

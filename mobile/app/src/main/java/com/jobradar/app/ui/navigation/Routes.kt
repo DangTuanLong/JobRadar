@@ -28,3 +28,10 @@ data class MatchDetailRoute(
     val jobId: String,
     val matchId: String,
 )
+
+@Serializable
+data class MockInterviewRoute(
+    val matchId: String,
+    val companyName: String,
+    val jobTitle: String,
+)

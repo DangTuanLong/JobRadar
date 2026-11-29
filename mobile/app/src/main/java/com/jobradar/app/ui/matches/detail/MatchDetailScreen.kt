@@ -47,6 +47,7 @@ import com.jobradar.app.domain.model.WebEvidence
 import com.jobradar.app.domain.model.isSafeWebUrl
 import com.jobradar.app.ui.matches.MatchesErrorState
 import com.jobradar.app.ui.matches.components.CvTailorDiffSection
+import com.jobradar.app.ui.matches.components.MockInterviewLaunchCard
 import com.jobradar.app.ui.matches.components.WhatIfSimulatorCard
 import com.jobradar.app.ui.theme.JobRadarTheme
 import kotlinx.coroutines.launch
@@ -60,6 +61,7 @@ private val logger = Logger.getLogger("MatchDetailScreen")
 fun MatchDetailScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onStartMockInterview: (matchId: String, companyName: String, jobTitle: String) -> Unit = { _, _, _ -> },
     viewModel: MatchDetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -148,6 +150,7 @@ fun MatchDetailScreen(
             onRequestTailor = { viewModel.requestCvTailoring(forceRefresh = false) },
             onRefreshTailor = { viewModel.requestCvTailoring(forceRefresh = true) },
             onCopyText = copyToClipboard,
+            onStartMockInterview = onStartMockInterview,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -164,6 +167,7 @@ fun MatchDetailContent(
     onRequestTailor: () -> Unit = {},
     onRefreshTailor: () -> Unit = {},
     onCopyText: (String) -> Unit = {},
+    onStartMockInterview: (matchId: String, companyName: String, jobTitle: String) -> Unit = { _, _, _ -> },
 ) {
     when (uiState) {
         MatchDetailUiState.Loading -> Box(
@@ -211,6 +215,15 @@ fun MatchDetailContent(
                     onRequestTailor = onRequestTailor,
                     onRefreshTailor = onRefreshTailor,
                     onCopyText = onCopyText,
+                )
+                MockInterviewLaunchCard(
+                    onStartMockInterview = {
+                        onStartMockInterview(
+                            match.id,
+                            match.companyName.orEmpty(),
+                            match.jobTitle.orEmpty(),
+                        )
+                    },
                 )
                 WebEvidenceCard(
                     evidence = match.webEvidence,

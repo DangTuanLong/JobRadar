@@ -37,6 +37,10 @@
 }
 -keep interface com.jobradar.app.data.remote.JobRadarApiService { *; }
 
+# OkHttp SSE (EventSource / EventSourceListener)
+-keep class okhttp3.sse.** { *; }
+-keep interface okhttp3.sse.** { *; }
+
 # Targeted optional JVM/TLS provider exclusions for Ktor / OkHttp
 -dontwarn org.slf4j.**
 -dontwarn org.conscrypt.**
