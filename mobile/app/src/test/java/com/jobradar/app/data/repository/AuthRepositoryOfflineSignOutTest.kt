@@ -12,6 +12,7 @@ import com.jobradar.app.domain.model.SignUpOutcome
 import com.jobradar.app.domain.repository.StoredAnalysisSession
 import com.jobradar.app.domain.state.ActiveAnalysisStore
 import com.jobradar.app.util.MainDispatcherRule
+import io.github.jan.supabase.auth.status.RefreshFailureCause
 import io.github.jan.supabase.auth.status.SessionSource
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.auth.user.UserInfo
@@ -147,6 +148,34 @@ class AuthRepositoryOfflineSignOutTest {
             collectorJob.cancel()
         }
 
+    @Test
+    fun `transient RefreshFailure preserves persisted user login and latestCompletedJobId`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val storage = createStorage("transient_refresh_failure.preferences_pb")
+            storage.save(userId = "user-a", jobId = "job-keep-99")
+            val activeAnalysisStore = ActiveAnalysisStore(storage)
+            val matchCacheStore = MatchCacheStore().apply {
+                put("job-keep-99", listOf(sampleMatch("job-keep-99")))
+            }
+            val persisted = authenticatedStatus("user-a", "a@jobradar.vn").session
+            val gateway = FakeSupabaseAuthGateway().apply {
+                persistedSession = persisted
+                mutableSessionStatus.value = SessionStatus.RefreshFailure(
+                    cause = RefreshFailureCause.NetworkError(IOException("Waking from sleep")),
+                )
+            }
+            val repository = createRepository(gateway, activeAnalysisStore, matchCacheStore)
+
+            val restoredState = repository.sessionState.first {
+                it is AuthSessionState.Authenticated
+            } as AuthSessionState.Authenticated
+
+            assertEquals("user-a", restoredState.userId)
+            assertEquals("job-keep-99", activeAnalysisStore.latestCompletedJobId.value)
+            assertEquals(StoredAnalysisSession("user-a", "job-keep-99"), storage.read())
+            assertEquals(1, matchCacheStore.get("job-keep-99")?.size)
+        }
+
     private fun kotlinx.coroutines.test.TestScope.createStorage(
         fileName: String,
     ): AnalysisPreferencesDataStore {
@@ -221,6 +250,7 @@ private class FakeSupabaseAuthGateway : SupabaseAuthGateway {
     val mutableSessionStatus = MutableStateFlow<SessionStatus>(SessionStatus.Initializing)
     override val sessionStatus: Flow<SessionStatus> = mutableSessionStatus
 
+    var persistedSession: UserSession? = null
     var signOutRemoteError: Throwable? = null
     var signOutRemoteCalls = 0
         private set
@@ -235,13 +265,17 @@ private class FakeSupabaseAuthGateway : SupabaseAuthGateway {
     override suspend fun signOutRemote() {
         signOutRemoteCalls++
         signOutRemoteError?.let { throw it }
+        persistedSession = null
         mutableSessionStatus.value = SessionStatus.NotAuthenticated(isSignOut = true)
     }
 
     override suspend fun clearLocalSession() {
         clearLocalSessionCalls++
+        persistedSession = null
         mutableSessionStatus.value = SessionStatus.NotAuthenticated(isSignOut = true)
     }
 
-    override fun currentAccessTokenOrNull(): String? = null
+    override fun currentAccessTokenOrNull(): String? = persistedSession?.accessToken
+
+    override suspend fun loadPersistedSessionOrNull(): UserSession? = persistedSession
 }

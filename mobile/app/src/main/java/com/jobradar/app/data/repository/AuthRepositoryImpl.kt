@@ -111,18 +111,25 @@ class AuthRepositoryImpl @Inject constructor(
         return authGateway.currentAccessTokenOrNull()
     }
 
+    override suspend fun validAccessToken(): String? {
+        if (!config.isSupabaseConfigured) {
+            return null
+        }
+        return authGateway.validAccessTokenOrNull()
+    }
+
+    override suspend fun refreshAccessToken(failedToken: String?): String? {
+        if (!config.isSupabaseConfigured) {
+            return null
+        }
+        return authGateway.forceRefreshAccessToken(failedToken)
+    }
+
     private suspend fun mapAndSyncSessionState(status: SessionStatus): AuthSessionState = when (status) {
         SessionStatus.Initializing -> AuthSessionState.Loading
         is SessionStatus.Authenticated -> {
             val userId = status.session.user?.id.orEmpty()
-            val switchedAccount = activeAnalysisStore.onAuthenticated(userId)
-            if (switchedAccount) {
-                matchCacheStore.clear()
-            }
-            AuthSessionState.Authenticated(
-                userId = userId,
-                email = status.session.user?.email,
-            )
+            syncAuthenticatedUser(userId = userId, email = status.session.user?.email)
         }
 
         is SessionStatus.NotAuthenticated -> {
@@ -131,10 +138,31 @@ class AuthRepositoryImpl @Inject constructor(
         }
 
         is SessionStatus.RefreshFailure -> {
-            logger.log(Level.WARNING, "Session refresh failed")
-            clearLocalUserCaches()
-            AuthSessionState.Unauthenticated
+            val persisted = authGateway.loadPersistedSessionOrNull()
+            val persistedUserId = persisted?.user?.id.orEmpty()
+            if (persistedUserId.isNotBlank()) {
+                logger.log(
+                    Level.INFO,
+                    "Transient session refresh failure; preserving persisted login and local caches",
+                )
+                syncAuthenticatedUser(userId = persistedUserId, email = persisted?.user?.email)
+            } else {
+                logger.log(Level.WARNING, "Session refresh failed with no persisted session")
+                clearLocalUserCaches()
+                AuthSessionState.Unauthenticated
+            }
         }
+    }
+
+    private suspend fun syncAuthenticatedUser(
+        userId: String,
+        email: String?,
+    ): AuthSessionState.Authenticated {
+        val switchedAccount = activeAnalysisStore.onAuthenticated(userId)
+        if (switchedAccount) {
+            matchCacheStore.clear()
+        }
+        return AuthSessionState.Authenticated(userId = userId, email = email)
     }
 
     private suspend fun clearLocalUserCaches() {

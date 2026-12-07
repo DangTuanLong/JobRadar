@@ -55,12 +55,16 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(authInterceptor: AuthInterceptor): OkHttpClient =
+    fun provideOkHttpClient(
+        authInterceptor: AuthInterceptor,
+        tokenRefreshAuthenticator: TokenRefreshAuthenticator,
+    ): OkHttpClient =
         OkHttpClient.Builder()
             .connectTimeout(NetworkConstants.CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(NetworkConstants.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(NetworkConstants.WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .addInterceptor(authInterceptor)
+            .authenticator(tokenRefreshAuthenticator)
             .apply {
                 if (BuildConfig.DEBUG) {
                     val logging = HttpLoggingInterceptor().apply {
@@ -75,12 +79,16 @@ object NetworkModule {
     @Provides
     @Singleton
     @Named(SSE_CLIENT_QUALIFIER)
-    fun provideSseOkHttpClient(authInterceptor: AuthInterceptor): OkHttpClient =
+    fun provideSseOkHttpClient(
+        authInterceptor: AuthInterceptor,
+        tokenRefreshAuthenticator: TokenRefreshAuthenticator,
+    ): OkHttpClient =
         OkHttpClient.Builder()
             .connectTimeout(NetworkConstants.CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .writeTimeout(NetworkConstants.WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .addInterceptor(authInterceptor)
+            .authenticator(tokenRefreshAuthenticator)
             .build()
 
     @Provides

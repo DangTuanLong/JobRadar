@@ -14,14 +14,31 @@ class AuthInterceptorTest {
 
     private lateinit var server: MockWebServer
     private var currentToken: String? = null
+    private var refreshedToken: String? = null
+    private var refreshCalls: Int = 0
     private lateinit var client: OkHttpClient
+
+    private val fakeTokenProvider = object : SessionTokenProvider {
+        override fun currentAccessToken(): String? = currentToken
+
+        override suspend fun validAccessToken(): String? = currentToken
+
+        override suspend fun refreshAccessToken(failedToken: String?): String? {
+            refreshCalls++
+            currentToken = refreshedToken
+            return refreshedToken
+        }
+    }
 
     @Before
     fun setUp() {
         server = MockWebServer()
         server.start()
+        refreshCalls = 0
+        refreshedToken = null
         client = OkHttpClient.Builder()
-            .addInterceptor(AuthInterceptor { currentToken })
+            .addInterceptor(AuthInterceptor(fakeTokenProvider))
+            .authenticator(TokenRefreshAuthenticator(fakeTokenProvider))
             .build()
     }
 
@@ -35,7 +52,7 @@ class AuthInterceptorTest {
         currentToken = "jwt-token-abc"
         server.enqueue(MockResponse().setResponseCode(200))
 
-        executeHealthRequest()
+        executeRequest(expectedStatus = 200)
 
         val recorded = server.takeRequest()
         assertEquals("Bearer jwt-token-abc", recorded.getHeader("Authorization"))
@@ -46,7 +63,7 @@ class AuthInterceptorTest {
         currentToken = "  jwt-token-trimmed  "
         server.enqueue(MockResponse().setResponseCode(200))
 
-        executeHealthRequest()
+        executeRequest(expectedStatus = 200)
 
         val recorded = server.takeRequest()
         assertEquals("Bearer jwt-token-trimmed", recorded.getHeader("Authorization"))
@@ -57,7 +74,7 @@ class AuthInterceptorTest {
         currentToken = null
         server.enqueue(MockResponse().setResponseCode(200))
 
-        executeHealthRequest()
+        executeRequest(expectedStatus = 200)
 
         val recorded = server.takeRequest()
         assertNull(recorded.getHeader("Authorization"))
@@ -68,7 +85,7 @@ class AuthInterceptorTest {
         currentToken = ""
         server.enqueue(MockResponse().setResponseCode(200))
 
-        executeHealthRequest()
+        executeRequest(expectedStatus = 200)
 
         val recorded = server.takeRequest()
         assertNull(recorded.getHeader("Authorization"))
@@ -79,19 +96,49 @@ class AuthInterceptorTest {
         currentToken = "   "
         server.enqueue(MockResponse().setResponseCode(200))
 
-        executeHealthRequest()
+        executeRequest(expectedStatus = 200)
 
         val recorded = server.takeRequest()
         assertNull(recorded.getHeader("Authorization"))
     }
 
-    private fun executeHealthRequest() {
+    @Test
+    fun `automatically refreshes expired token on HTTP 401 and replays request once`() {
+        currentToken = "expired-jwt-1"
+        refreshedToken = "fresh-jwt-2"
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+
+        executeRequest(expectedStatus = 200)
+
+        assertEquals(1, refreshCalls)
+        assertEquals(2, server.requestCount)
+        val firstAttempt = server.takeRequest()
+        val retryAttempt = server.takeRequest()
+        assertEquals("Bearer expired-jwt-1", firstAttempt.getHeader("Authorization"))
+        assertEquals("Bearer fresh-jwt-2", retryAttempt.getHeader("Authorization"))
+    }
+
+    @Test
+    fun `stops retrying when refreshed token also receives HTTP 401`() {
+        currentToken = "expired-jwt-1"
+        refreshedToken = "still-rejected-jwt-2"
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(401))
+
+        executeRequest(expectedStatus = 401)
+
+        assertEquals(1, refreshCalls)
+        assertEquals(2, server.requestCount)
+    }
+
+    private fun executeRequest(expectedStatus: Int) {
         val request = Request.Builder()
-            .url(server.url("/api/v1/health"))
+            .url(server.url("/api/v1/matches/123/tailor-cv"))
             .get()
             .build()
         client.newCall(request).execute().use { response ->
-            assertEquals(200, response.code)
+            assertEquals(expectedStatus, response.code)
         }
     }
 }
