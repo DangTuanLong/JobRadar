@@ -11,6 +11,7 @@ interface InterviewRepository {
         matchId: String?,
         jobPostingId: String? = null,
         totalTurns: Int = 5,
+        forceNew: Boolean = false,
     ): AppResult<InterviewSession>
 
     suspend fun getSession(sessionId: String): AppResult<InterviewSession>

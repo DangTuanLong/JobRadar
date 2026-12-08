@@ -132,7 +132,11 @@ class InterviewRepository:
         }
         response = await execute_supabase_query(
             "create_interview_turn",
-            lambda: self.client.table(TABLE_INTERVIEW_TURNS).insert(payload).execute(),
+            lambda: (
+                self.client.table(TABLE_INTERVIEW_TURNS)
+                .upsert(payload, on_conflict="session_id,turn_number,role")
+                .execute()
+            ),
         )
         rows = list(response.data or [])
         if not rows:
@@ -162,6 +166,27 @@ class InterviewRepository:
                 .eq("session_id", session_id)
                 .order("turn_number", desc=False)
                 .order("created_at", desc=False)
+                .execute()
+            ),
+        )
+        return [dict(item) for item in (response.data or [])]
+
+    async def list_active_sessions_for_user(
+        self,
+        user_id: str,
+        *,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """List IN_PROGRESS sessions for user_id ordered by most recently created."""
+        response = await execute_supabase_query(
+            "list_active_interview_sessions",
+            lambda: (
+                self.client.table(TABLE_INTERVIEW_SESSIONS)
+                .select(SESSION_SELECT_WITH_RELATIONS)
+                .eq("user_id", user_id)
+                .eq("status", "IN_PROGRESS")
+                .order("created_at", desc=True)
+                .limit(limit)
                 .execute()
             ),
         )

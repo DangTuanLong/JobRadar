@@ -11,7 +11,7 @@ import java.util.Locale
 
 @Serializable
 data class TailorCvRequestDto(
-    val language: String = "vi",
+    val language: String = "auto",
     @SerialName("focus_skills") val focusSkills: List<String> = emptyList(),
     @SerialName("force_refresh") val forceRefresh: Boolean = false,
 )

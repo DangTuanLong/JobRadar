@@ -271,4 +271,5 @@
     <string name="interview_rubric_improvements">Điểm cần cải thiện</string>
     <string name="interview_rubric_topics">Chủ đề nên ôn tập</string>
     <string name="interview_action_practice_again">Luyện phiên mới</string>
+    <string name="interview_action_restart_cd">Bắt đầu phiên phỏng vấn mới</string>
 </resources>

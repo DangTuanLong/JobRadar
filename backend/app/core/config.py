@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     SUPABASE_SECRET_KEY: str = ""
 
     GEMINI_API_KEY: str = ""
+    GEMINI_API_KEY2: str = ""
+    GEMINI_API_KEY3: str = ""
     GEMINI_MODEL_EXTRACTION: str = "gemini-4-hydrogen"
     GEMINI_MODEL_MATCHING: str = "gemini-4-hydrogen"
     GEMINI_MODEL_FALLBACK: str | None = "gemini-3.5-flash-lite"
@@ -24,6 +26,23 @@ class Settings(BaseSettings):
     TAVILY_API_KEY: str = ""
     MATCH_RETRIEVAL_MODE: str = "hybrid"
     JOB_SYNC_SECRET: str = ""
+
+    @property
+    def gemini_key_slots(self) -> tuple[tuple[str, str], ...]:
+        """Return configured deduplicated (slot_name, api_key) pairs in priority order."""
+        candidates = (
+            ("GEMINI_API_KEY", self.GEMINI_API_KEY),
+            ("GEMINI_API_KEY2", self.GEMINI_API_KEY2),
+            ("GEMINI_API_KEY3", self.GEMINI_API_KEY3),
+        )
+        slots: list[tuple[str, str]] = []
+        seen_keys: set[str] = set()
+        for slot_name, raw_key in candidates:
+            clean = raw_key.strip()
+            if clean and clean not in seen_keys:
+                seen_keys.add(clean)
+                slots.append((slot_name, clean))
+        return tuple(slots)
 
     @property
     def job_sync_secret(self) -> str:

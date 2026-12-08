@@ -26,6 +26,7 @@ class InterviewRepositoryImpl @Inject constructor(
         matchId: String?,
         jobPostingId: String?,
         totalTurns: Int,
+        forceNew: Boolean,
     ): AppResult<InterviewSession> =
         when (
             val result = safeApiCall(json) {
@@ -34,6 +35,7 @@ class InterviewRepositoryImpl @Inject constructor(
                         matchId = matchId,
                         jobPostingId = jobPostingId,
                         totalTurns = totalTurns,
+                        forceNew = forceNew,
                     ),
                 )
             }

@@ -22,11 +22,12 @@ import javax.inject.Inject
 private const val ARG_MATCH_ID = "matchId"
 private const val ARG_COMPANY_NAME = "companyName"
 private const val ARG_JOB_TITLE = "jobTitle"
+private const val KEY_DRAFT_ANSWER = "draft_answer"
 private const val DEFAULT_TOTAL_TURNS = 5
 
 @HiltViewModel
 class InterviewViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val interviewRepository: InterviewRepository,
 ) : ViewModel() {
 
@@ -50,14 +51,26 @@ class InterviewViewModel @Inject constructor(
         val alreadyLoaded = current.sessionId != null &&
             (current.phase == InterviewPhase.Active || current.phase == InterviewPhase.Completed)
         if (!forceRestart && alreadyLoaded) return
+        loadOrCreateSession(forceNew = forceRestart)
+    }
 
+    fun retryLoadSession() {
+        loadOrCreateSession(forceNew = false)
+    }
+
+    private fun loadOrCreateSession(forceNew: Boolean) {
         startJob?.cancel()
         streamJob?.cancel()
         voiceBaseDraft = ""
+        if (forceNew) {
+            savedStateHandle[KEY_DRAFT_ANSWER] = ""
+        }
+        val persistedDraft = if (forceNew) "" else savedStateHandle.get<String>(KEY_DRAFT_ANSWER).orEmpty()
         _uiState.value = InterviewUiState(
             companyName = route.companyName,
             jobTitle = route.jobTitle,
             phase = InterviewPhase.Loading,
+            draftAnswer = persistedDraft,
         )
 
         startJob = viewModelScope.launch {
@@ -65,13 +78,19 @@ class InterviewViewModel @Inject constructor(
                 val result = interviewRepository.createSession(
                     matchId = route.matchId,
                     totalTurns = DEFAULT_TOTAL_TURNS,
+                    forceNew = forceNew,
                 )
             ) {
                 is AppResult.Success -> {
-                    _uiState.value = result.data.toInterviewUiState(
+                    val baseState = result.data.toInterviewUiState(
                         fallbackCompany = route.companyName,
                         fallbackJobTitle = route.jobTitle,
                     )
+                    _uiState.value = if (baseState.phase == InterviewPhase.Active && persistedDraft.isNotBlank()) {
+                        baseState.copy(draftAnswer = persistedDraft)
+                    } else {
+                        baseState
+                    }
                 }
 
                 is AppResult.Error -> _uiState.update { state ->
@@ -87,6 +106,7 @@ class InterviewViewModel @Inject constructor(
     }
 
     fun onDraftAnswerChanged(text: String) {
+        savedStateHandle[KEY_DRAFT_ANSWER] = text
         _uiState.update { state ->
             state.copy(
                 draftAnswer = text,
@@ -108,6 +128,7 @@ class InterviewViewModel @Inject constructor(
         if (isFinal) {
             voiceBaseDraft = combined
         }
+        savedStateHandle[KEY_DRAFT_ANSWER] = combined
         _uiState.update { state ->
             state.copy(
                 draftAnswer = combined,
@@ -152,6 +173,7 @@ class InterviewViewModel @Inject constructor(
         )
 
         voiceBaseDraft = ""
+        savedStateHandle[KEY_DRAFT_ANSWER] = ""
         _uiState.update { state ->
             state.copy(
                 messages = state.messages + candidateMsg + streamingPlaceholder,
@@ -171,13 +193,17 @@ class InterviewViewModel @Inject constructor(
                 inputMode = inputMode,
             ).collect { event ->
                 _uiState.update { state ->
-                    state.reduceStreamEvent(
+                    val nextState = state.reduceStreamEvent(
                         event = event,
                         candidateId = candidateId,
                         streamingReplyId = streamingReplyId,
                         originalAnswer = cleanAnswer,
                         usedVoice = inputMode == InterviewInputMode.VOICE,
                     )
+                    if (nextState.draftAnswer != state.draftAnswer) {
+                        savedStateHandle[KEY_DRAFT_ANSWER] = nextState.draftAnswer
+                    }
+                    nextState
                 }
             }
             _uiState.update { state ->

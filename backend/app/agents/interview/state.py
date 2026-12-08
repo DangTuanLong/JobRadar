@@ -6,6 +6,7 @@ import operator
 from collections.abc import Mapping, Sequence
 from typing import Annotated, Any, TypedDict
 
+from app.core.exceptions import AppException
 from app.schemas.interview import (
     DEFAULT_INTERVIEW_TOTAL_TURNS,
     InterviewSessionResponse,
@@ -150,6 +151,106 @@ def extract_job_context(
         "missing_skills": [str(s) for s in (missing_skills or [])],
         "job_description": str(jp.get("description") or ""),
     }
+
+
+def match_active_session_for_target(
+    active_sessions: Sequence[Mapping[str, Any]],
+    *,
+    match_id: str | None,
+    job_posting_id: str | None,
+    company_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Find the most recent active session matching match_id, job_posting_id, or company_id."""
+    if match_id:
+        for row in active_sessions:
+            if str(row.get("match_id") or "") == match_id:
+                return dict(row)
+    if job_posting_id:
+        for row in active_sessions:
+            if str(row.get("job_posting_id") or "") == job_posting_id:
+                return dict(row)
+    if company_id:
+        for row in active_sessions:
+            jp = row.get("job_postings") if isinstance(row.get("job_postings"), Mapping) else {}
+            comp = jp.get("companies") if isinstance(jp.get("companies"), Mapping) else {}
+            if str(comp.get("id") or "") == company_id:
+                return dict(row)
+    return None
+
+
+async def find_or_abandon_active_session(
+    interview_repo: Any,
+    user_id: str,
+    *,
+    match_id: str | None,
+    job_posting_id: str | None,
+    company_id: str | None,
+    force_new: bool,
+) -> dict[str, Any] | None:
+    """Return matching active session if resuming, else mark active target sessions ABANDONED."""
+    list_active = getattr(interview_repo, "list_active_sessions_for_user", None)
+    active_rows = list(await list_active(user_id)) if callable(list_active) else []
+    if not force_new:
+        return match_active_session_for_target(
+            active_rows, match_id=match_id, job_posting_id=job_posting_id, company_id=company_id
+        )
+
+    remaining = list(active_rows)
+    while True:
+        hit = match_active_session_for_target(
+            remaining, match_id=match_id, job_posting_id=job_posting_id, company_id=company_id
+        )
+        if hit is None:
+            break
+        hit_id = str(hit["id"])
+        await interview_repo.update_session_for_user(hit_id, user_id, {"status": "ABANDONED"})
+        remaining = [row for row in remaining if str(row.get("id") or "") != hit_id]
+    return None
+
+
+async def resolve_interview_target(
+    *,
+    match_repo: Any,
+    profile_repo: Any,
+    interview_repo: Any,
+    user_id: str,
+    match_id: str | None,
+    job_posting_id: str | None,
+) -> tuple[dict[str, Any], str | None, str | None, str | None, InterviewJobContext]:
+    """Resolve candidate profile, canonical target IDs, and InterviewJobContext."""
+    if match_id:
+        match_row = await match_repo.get_match_detail_for_user(match_id, user_id)
+        if match_row is None:
+            raise AppException(404, "MATCH_NOT_FOUND", "Match result not found.")
+        profile = match_row.get("candidate_profiles")
+        if not isinstance(profile, Mapping):
+            raise AppException(404, "PROFILE_NOT_FOUND", "Candidate profile not found.")
+        jp = match_row.get("job_postings")
+        jp_dict = jp if isinstance(jp, dict) else {}
+        comp = match_row.get("companies")
+        comp_dict = comp if isinstance(comp, dict) else {}
+        resolved_jp_id = str(match_row.get("job_posting_id") or jp_dict.get("id") or "") or None
+        resolved_comp_id = (
+            str(match_row.get("company_id") or comp_dict.get("id") or "") or None
+        )
+        ctx = extract_job_context(
+            {"job_postings": {**jp_dict, "companies": comp_dict}},
+            missing_skills=list(match_row.get("missing_skills") or []),
+        )
+        return dict(profile), match_id, resolved_jp_id, resolved_comp_id, ctx
+
+    if not job_posting_id:
+        raise AppException(400, "MISSING_INTERVIEW_TARGET", "Target match or JD is required.")
+    profile_row = await profile_repo.get_latest_profile(user_id)
+    if profile_row is None:
+        raise AppException(404, "PROFILE_NOT_FOUND", "Candidate profile not found.")
+    jp_row = await interview_repo.get_job_posting_with_company(job_posting_id)
+    if jp_row is None:
+        raise AppException(404, "JOB_POSTING_NOT_FOUND", "Job posting not found.")
+    comp_row = jp_row.get("companies") if isinstance(jp_row.get("companies"), Mapping) else {}
+    resolved_comp_id = str(jp_row.get("company_id") or comp_row.get("id") or "") or None
+    job_ctx = extract_job_context({"job_postings": jp_row})
+    return dict(profile_row), None, job_posting_id, resolved_comp_id, job_ctx
 
 
 def to_session_response(

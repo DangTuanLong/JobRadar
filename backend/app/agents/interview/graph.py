@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from typing import Any
 
 from google import genai
@@ -20,8 +20,9 @@ from app.agents.interview.nodes import (
 )
 from app.agents.interview.state import (
     InterviewGraphState,
-    InterviewJobContext,
     extract_job_context,
+    find_or_abandon_active_session,
+    resolve_interview_target,
     to_session_response,
 )
 from app.core.exceptions import AppException
@@ -84,38 +85,6 @@ class MockInterviewAgent:
         self._profile_repo = profile_repo if profile_repo is not None else ProfileRepository()
         self._gemini = gemini_client
 
-    async def _resolve_start_inputs(
-        self, user_id: str, match_id: str | None, job_posting_id: str | None
-    ) -> tuple[dict[str, Any], str | None, str | None, InterviewJobContext]:
-        if match_id:
-            match_row = await self._match_repo.get_match_detail_for_user(match_id, user_id)
-            if match_row is None:
-                raise AppException(404, "MATCH_NOT_FOUND", "Match result not found.")
-            profile = match_row.get("candidate_profiles")
-            if not isinstance(profile, Mapping):
-                raise AppException(404, "PROFILE_NOT_FOUND", "Candidate profile not found.")
-            jp = match_row.get("job_postings")
-            jp_dict = jp if isinstance(jp, dict) else {}
-            comp = match_row.get("companies")
-            comp_dict = comp if isinstance(comp, dict) else {}
-            resolved_jp_id = str(match_row.get("job_posting_id") or jp_dict.get("id") or "") or None
-            ctx = extract_job_context(
-                {"job_postings": {**jp_dict, "companies": comp_dict}},
-                missing_skills=list(match_row.get("missing_skills") or []),
-            )
-            return dict(profile), match_id, resolved_jp_id, ctx
-
-        if not job_posting_id:
-            raise AppException(400, "MISSING_INTERVIEW_TARGET", "Target match or JD is required.")
-        profile_row = await self._profile_repo.get_latest_profile(user_id)
-        if profile_row is None:
-            raise AppException(404, "PROFILE_NOT_FOUND", "Candidate profile not found.")
-        jp_row = await self._repo.get_job_posting_with_company(job_posting_id)
-        if jp_row is None:
-            raise AppException(404, "JOB_POSTING_NOT_FOUND", "Job posting not found.")
-        job_ctx = extract_job_context({"job_postings": jp_row})
-        return dict(profile_row), None, job_posting_id, job_ctx
-
     async def start_session(
         self,
         user_id: str,
@@ -123,11 +92,40 @@ class MockInterviewAgent:
         match_id: str | None = None,
         job_posting_id: str | None = None,
         total_turns: int = DEFAULT_INTERVIEW_TOTAL_TURNS,
+        force_new: bool = False,
     ) -> InterviewSessionResponse:
-        """Initialize an interview session, persist metadata + Turn 1, and return DTO."""
-        profile, m_id, jp_id, job_ctx = await self._resolve_start_inputs(
-            user_id, match_id, job_posting_id
+        """Resume an active session for this target or initialize a new session with Turn 1."""
+        profile, m_id, jp_id, company_id, job_ctx = await resolve_interview_target(
+            match_repo=self._match_repo,
+            profile_repo=self._profile_repo,
+            interview_repo=self._repo,
+            user_id=user_id,
+            match_id=match_id,
+            job_posting_id=job_posting_id,
         )
+        jp_meta = {"title": job_ctx["job_title"], "companies": {"name": job_ctx["company_name"]}}
+        existing = await find_or_abandon_active_session(
+            self._repo,
+            user_id,
+            match_id=m_id,
+            job_posting_id=jp_id,
+            company_id=company_id,
+            force_new=force_new,
+        )
+        if existing is not None:
+            existing_id = str(existing["id"])
+            existing_turns = await self._repo.list_turns_for_session(existing_id, user_id)
+            if existing_turns:
+                if m_id and str(existing.get("match_id") or "") != m_id:
+                    await self._repo.update_session_for_user(
+                        existing_id, user_id, {"match_id": m_id}
+                    )
+                    existing = {**existing, "match_id": m_id}
+                if not existing.get("job_postings"):
+                    existing = {**existing, "job_postings": jp_meta}
+                return to_session_response(existing, existing_turns)
+            await self._repo.update_session_for_user(existing_id, user_id, {"status": "ABANDONED"})
+
         init_state: InterviewGraphState = {
             "user_id": user_id,
             "total_turns": total_turns,
@@ -152,7 +150,6 @@ class MockInterviewAgent:
             content=str(result["opening_question"]),
             target_skill=str(result.get("current_target_skill") or ""),
         )
-        jp_meta = {"title": job_ctx["job_title"], "companies": {"name": job_ctx["company_name"]}}
         return to_session_response({**session_row, "job_postings": jp_meta}, [turn_row])
 
     async def get_session_detail(self, session_id: str, user_id: str) -> InterviewSessionResponse:
@@ -204,19 +201,21 @@ class MockInterviewAgent:
             config={"configurable": {"gemini_client": self._gemini}},
         )
 
-        await self._repo.create_turn(
-            session_id=session_id,
-            turn_number=current_turn,
-            role="candidate",
-            content=answer_text.strip(),
-            target_skill=current_skill,
-            turn_feedback=eval_state.get("turn_feedback"),
-        )
+        async def _save_candidate_turn() -> None:
+            await self._repo.create_turn(
+                session_id=session_id,
+                turn_number=current_turn,
+                role="candidate",
+                content=answer_text.strip(),
+                target_skill=current_skill,
+                turn_feedback=eval_state.get("turn_feedback"),
+            )
 
         if eval_state.get("is_final_turn"):
             closing = str(eval_state.get("closing_message") or "")
             if closing:
                 yield {"event": "token", "data": {"delta": closing}}
+            await _save_candidate_turn()
             await self._repo.update_session_for_user(
                 session_id,
                 user_id,
@@ -257,6 +256,7 @@ class MockInterviewAgent:
         next_question = "".join(chunks).strip()
         next_turn = current_turn + 1
         next_skill = str(eval_state.get("next_target_skill") or "")
+        await _save_candidate_turn()
         await self._repo.create_turn(
             session_id=session_id,
             turn_number=next_turn,
@@ -292,6 +292,7 @@ class MockInterviewAgent:
                 session_id, user_id, answer_text=answer_text, input_mode=input_mode
             )
         ]
-        turn_complete = next((e["data"] for e in events if e["event"] == "turn_complete"), {})
-        evaluation = next((e["data"] for e in events if e["event"] == "evaluation"), None)
-        return {"turn_complete": turn_complete, "evaluation": evaluation}
+        return {
+            "turn_complete": next((e["data"] for e in events if e["event"] == "turn_complete"), {}),
+            "evaluation": next((e["data"] for e in events if e["event"] == "evaluation"), None),
+        }

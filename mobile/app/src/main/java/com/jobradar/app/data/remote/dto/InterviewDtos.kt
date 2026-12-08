@@ -19,6 +19,8 @@ data class CreateInterviewSessionRequestDto(
     val jobPostingId: String? = null,
     @SerialName("total_turns")
     val totalTurns: Int = 5,
+    @SerialName("force_new")
+    val forceNew: Boolean = false,
 )
 
 @Serializable

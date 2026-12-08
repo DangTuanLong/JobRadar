@@ -95,7 +95,7 @@ class InterviewService:
         user_id: str,
         request: CreateInterviewSessionRequest,
     ) -> InterviewSessionResponse:
-        """Start a new personalized Mock Interview session and return Turn 1."""
+        """Start a new personalized Mock Interview session or resume an active one."""
         return await self._agent.start_session(
             user_id=user_id,
             match_id=str(request.match_id) if request.match_id is not None else None,
@@ -103,6 +103,7 @@ class InterviewService:
                 str(request.job_posting_id) if request.job_posting_id is not None else None
             ),
             total_turns=request.total_turns,
+            force_new=request.force_new,
         )
 
     async def get_session(

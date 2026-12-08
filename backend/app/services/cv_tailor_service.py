@@ -23,6 +23,7 @@ from app.prompts.cv_tailor_prompt import (
     compute_unverified_missing_skills,
     contains_skill_term,
     normalize_whitespace_lower,
+    resolve_tailor_language,
 )
 from app.schemas.cv_tailor import (
     MAX_PROJECT_RECOMMENDATIONS,
@@ -210,8 +211,9 @@ class CvTailorService:
         if not isinstance(profile, Mapping):
             _raise_not_found()
 
+        bullet_lang = resolve_tailor_language(req.language, profile)
         cache_key = make_cv_tailor_cache_key(
-            canonical_id, str(profile.get("updated_at") or ""), req.language
+            canonical_id, str(profile.get("updated_at") or ""), bullet_lang
         )
         if not req.force_refresh and (cached := self._cache.get(cache_key)) is not None:
             return TailorCvResponseData.model_validate(cached)
@@ -236,7 +238,7 @@ class CvTailorService:
             missing_skills=missing_skills,
             unverified_missing_skills=compute_unverified_missing_skills(missing_skills, full_norm),
             focus_skills=req.focus_skills,
-            language=req.language,
+            language=bullet_lang,
         )
         client = self._gemini_client or get_gemini_client()
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
-from typing import TypeVar
+from typing import TypeVar, cast
 
 import httpx
 from google import genai
@@ -24,6 +24,11 @@ from app.core.constants import (
 )
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
+from app.services.gemini_key_pool import (
+    FailoverGeminiClient,
+    GeminiKeyPool,
+    GeminiKeySlot,
+)
 
 logger = get_logger(__name__)
 
@@ -33,17 +38,28 @@ _RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 _RETRYABLE_STATUS_TEXTS = ("RESOURCE_EXHAUSTED", "UNAVAILABLE", "DEADLINE_EXCEEDED")
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=4)
+def _build_cached_client(key_slots: tuple[tuple[str, str], ...]) -> FailoverGeminiClient:
+    slots = tuple(
+        GeminiKeySlot(slot_name=slot_name, index=idx, client=genai.Client(api_key=api_key))
+        for idx, (slot_name, api_key) in enumerate(key_slots, start=1)
+    )
+    logger.info("Initialized Gemini key pool (%s).", ", ".join(s.slot_name for s in slots))
+    return FailoverGeminiClient(GeminiKeyPool(slots))
+
+
 def get_gemini_client() -> genai.Client:
-    """Lazily create and cache the Google GenAI SDK client."""
-    if not settings.GEMINI_API_KEY:
-        logger.error("Gemini configuration missing: GEMINI_API_KEY is empty.")
+    """Lazily create and cache the priority-failover Google GenAI SDK client."""
+    slots = settings.gemini_key_slots
+    if not slots:
+        logger.error("Gemini configuration missing: no GEMINI_API_KEY slots are set.")
         raise AppException(
-            status_code=500,
-            code="AI_CONFIG_ERROR",
-            message="Gemini API key is not configured.",
+            status_code=500, code="AI_CONFIG_ERROR", message="Gemini API key is not configured."
         )
-    return genai.Client(api_key=settings.GEMINI_API_KEY)
+    return cast("genai.Client", _build_cached_client(slots))
+
+
+get_gemini_client.cache_clear = _build_cached_client.cache_clear  # type: ignore[attr-defined]
 
 
 def build_thinking_config(
@@ -180,23 +196,14 @@ async def call_gemini_with_fallback(
     clean_fallback = (fallback_model or "").strip()
     if clean_fallback and clean_fallback != clean_primary:
         logger.warning(
-            "Falling back from '%s' to '%s' for %s.",
-            clean_primary,
-            clean_fallback,
-            operation_name,
+            "Falling back '%s' -> '%s' (%s).", clean_primary, clean_fallback, operation_name
         )
         for fb_attempt in range(GEMINI_FALLBACK_MAX_ATTEMPTS):
             try:
-                result = await asyncio.wait_for(
-                    call_fn(clean_fallback),
-                    timeout=timeout_seconds,
-                )
+                result = await asyncio.wait_for(call_fn(clean_fallback), timeout=timeout_seconds)
                 logger.info(
-                    "Gemini %s succeeded on fallback model='%s' (attempt %d/%d).",
-                    operation_name,
-                    clean_fallback,
-                    fb_attempt + 1,
-                    GEMINI_FALLBACK_MAX_ATTEMPTS,
+                    "Gemini %s succeeded on fallback '%s' (%d/%d).",
+                    operation_name, clean_fallback, fb_attempt + 1, GEMINI_FALLBACK_MAX_ATTEMPTS,
                 )
                 return result
             except AppException:
@@ -205,10 +212,8 @@ async def call_gemini_with_fallback(
                 last_exc = exc
                 if not _is_retryable_error(exc):
                     logger.error(
-                        "Non-retryable Gemini error on fallback '%s' during %s: %s",
-                        clean_fallback,
-                        operation_name,
-                        exc,
+                        "Non-retryable Gemini error on '%s' (%s): %s",
+                        clean_fallback, operation_name, exc,
                     )
                     raise AppException(
                         status_code=502,
@@ -218,8 +223,7 @@ async def call_gemini_with_fallback(
 
                 if fb_attempt < GEMINI_FALLBACK_MAX_ATTEMPTS - 1:
                     logger.warning(
-                        "Transient error on fallback model='%s' during %s (attempt %d/%d): %s. "
-                        "Retrying in %.1fs.",
+                        "Transient error on '%s' (%s, %d/%d): %s. Retrying in %.1fs.",
                         clean_fallback,
                         operation_name,
                         fb_attempt + 1,

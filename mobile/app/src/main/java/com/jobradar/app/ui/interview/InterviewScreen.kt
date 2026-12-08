@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -176,6 +177,23 @@ fun InterviewScreen(
                         )
                     }
                 },
+                actions = {
+                    if (uiState.phase == InterviewPhase.Active && !uiState.isStreamingReply) {
+                        IconButton(
+                            onClick = {
+                                speechController.stopListening()
+                                viewModel.startSession(forceRestart = true)
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = stringResource(
+                                    R.string.interview_action_restart_cd,
+                                ),
+                            )
+                        }
+                    }
+                },
             )
         },
         bottomBar = {
@@ -198,7 +216,7 @@ fun InterviewScreen(
     ) { innerPadding ->
         InterviewContent(
             uiState = uiState,
-            onRetryStart = { viewModel.startSession(forceRestart = true) },
+            onRetryStart = viewModel::retryLoadSession,
             onPracticeAgain = { viewModel.startSession(forceRestart = true) },
             modifier = Modifier.padding(innerPadding),
         )

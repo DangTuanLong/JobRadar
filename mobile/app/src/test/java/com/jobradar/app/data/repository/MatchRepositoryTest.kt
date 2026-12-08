@@ -139,6 +139,7 @@ class MatchRepositoryTest {
         runTest(testDispatcher) {
             apiService.tailorCvHandler = { matchId, request ->
                 assertEquals("m-9", matchId)
+                assertEquals("auto", request.language)
                 assertTrue(request.forceRefresh)
                 Response.success(
                     ApiResponse(

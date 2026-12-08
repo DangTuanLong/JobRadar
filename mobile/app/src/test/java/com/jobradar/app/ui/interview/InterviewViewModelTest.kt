@@ -40,13 +40,18 @@ class InterviewViewModelTest {
             flow {}
         }
         var lastInputMode: InterviewInputMode? = null
+        var lastForceNew: Boolean? = null
         var streamCancelledCount = 0
 
         override suspend fun createSession(
             matchId: String?,
             jobPostingId: String?,
             totalTurns: Int,
-        ): AppResult<InterviewSession> = createResult
+            forceNew: Boolean,
+        ): AppResult<InterviewSession> {
+            lastForceNew = forceNew
+            return createResult
+        }
 
         override suspend fun getSession(sessionId: String): AppResult<InterviewSession> = createResult
 
@@ -198,6 +203,59 @@ class InterviewViewModelTest {
         advanceUntilIdle()
         assertFalse(viewModel.uiState.value.isStreamingReply)
         assertEquals(1, repo.streamCancelledCount)
+    }
+
+    @Test
+    fun startSession_resumesMultiTurnSession_andForceRestartAbandonsOldDraft() = runTest {
+        val resumedSession = sampleSession().copy(
+            id = "sess-resumed",
+            currentTurn = 2,
+            turns = listOf(
+                InterviewTurn(
+                    "t1-ai", "sess-resumed", 1, InterviewTurnRole.INTERVIEWER, "Câu 1 về Room?", "Room", null, null,
+                ),
+                InterviewTurn(
+                    "t1-user",
+                    "sess-resumed",
+                    1,
+                    InterviewTurnRole.CANDIDATE,
+                    "Em dùng Room với Flow.",
+                    "Room",
+                    TurnFeedback(TurnScoreHint.GOOD, "Đúng trọng tâm"),
+                    null,
+                ),
+                InterviewTurn(
+                    "t2-ai", "sess-resumed", 2, InterviewTurnRole.INTERVIEWER, "Câu 2 về Hilt?", "Hilt", null, null,
+                ),
+            ),
+        )
+        val repo = FakeInterviewRepository().apply {
+            createResult = AppResult.Success(resumedSession)
+        }
+        val savedState = SavedStateHandle(
+            mapOf("matchId" to "match-1", "draft_answer" to "Bản nháp đang gõ dở"),
+        )
+        val viewModel = InterviewViewModel(
+            savedStateHandle = savedState,
+            interviewRepository = repo,
+        )
+
+        viewModel.startSession()
+        advanceUntilIdle()
+
+        assertEquals(false, repo.lastForceNew)
+        assertEquals(2, viewModel.uiState.value.currentTurn)
+        assertEquals(3, viewModel.uiState.value.messages.size)
+        assertEquals("Bản nháp đang gõ dở", viewModel.uiState.value.draftAnswer)
+
+        viewModel.retryLoadSession()
+        advanceUntilIdle()
+        assertEquals(false, repo.lastForceNew)
+
+        viewModel.startSession(forceRestart = true)
+        advanceUntilIdle()
+        assertEquals(true, repo.lastForceNew)
+        assertEquals("", viewModel.uiState.value.draftAnswer)
     }
 
     companion object {

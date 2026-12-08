@@ -4,13 +4,32 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 
-CV_TAILOR_PROMPT_VERSION = "v1.0.0"
+CV_TAILOR_PROMPT_VERSION = "v1.1.0"
 
 _MAX_DESC_CHARS = 700
 _MAX_EXPERIENCES = 8
 _MAX_HIGHLIGHTS = 6
+
+_VI_DIACRITIC_WORD_RE = re.compile(
+    r"\b[^\W\d_]*[àáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ]"
+    r"[^\W\d_]*\b",
+    flags=re.IGNORECASE | re.UNICODE,
+)
+_ASCII_WORD_RE = re.compile(r"\b[a-z]{2,}\b", flags=re.IGNORECASE)
+_VI_NO_ACCENT_PHRASES = (
+    "xay dung", "phat trien", "ung dung", "he thong", "tich hop", "thiet ke",
+    "quan ly", "thuc tap", "du an", "nguoi dung", "chuc nang", "giao dien",
+)
+_EN_PROSE_WORDS = frozenset({
+    "the", "and", "with", "for", "using", "from", "into", "in", "to", "of",
+    "by", "on", "built", "developed", "designed", "implemented", "integrated",
+    "created", "managed", "optimized", "architected", "maintained", "deployed",
+    "improved", "reduced", "collaborated", "responsible", "building",
+    "developing", "seeking", "practical", "responsive", "scalable",
+    "application", "applications", "features",
+})
 
 CV_TAILOR_SYSTEM_INSTRUCTION = (
     "Bạn là chuyên gia tư vấn hồ sơ kỹ thuật (Senior Tech Career Coach) cho kỹ sư CNTT.\n"
@@ -39,8 +58,71 @@ CV_TAILOR_SYSTEM_INSTRUCTION = (
     "5. Với những kỹ năng trong `UNVERIFIED_MISSING_SKILLS` mà ứng viên chưa từng có bằng chứng:\n"
     "   - Không đưa vào CV; hãy chuyển sang `project_recommendations` (tối đa 3 gợi ý).\n"
     "   - Mỗi gợi ý nêu rõ cách nâng cấp một repo GitHub hiện có của ứng viên hoặc xây dựng tính "
-    "năng nhỏ thực tế để bù đắp lỗ hổng kỹ năng đó."
+    "năng nhỏ thực tế để bù đắp lỗ hổng kỹ năng đó.\n"
+    "6. QUY TẮC NGÔN NGỮ BẮT BUỘC:\n"
+    "   - `rewritten_bullets` (`original_text`, `rewritten_text`): PHẢI tuân theo đúng "
+    "`Output language directive` (tiếng Anh chuyên nghiệp nếu CV gốc là tiếng Anh; tiếng Việt nếu "
+    "CV gốc là tiếng Việt). TUYỆT ĐỐI KHÔNG tự ý dịch nội dung CV từ tiếng Anh sang tiếng Việt.\n"
+    "   - `project_recommendations` (`title`, `description`, `estimated_effort`): LUÔN viết bằng "
+    "tiếng Việt rõ ràng để giải thích và định hướng cho ứng viên (giữ nguyên tên kỹ thuật, repo "
+    "bằng tiếng Anh nếu có)."
 )
+
+
+def _count_vi_and_en_signals(text: str) -> tuple[int, int, int]:
+    lowered = " ".join(text.lower().split())
+    vi_diacritic = len(_VI_DIACRITIC_WORD_RE.findall(lowered))
+    vi_phrase = sum(2 for phrase in _VI_NO_ACCENT_PHRASES if phrase in lowered)
+    ascii_words = _ASCII_WORD_RE.findall(lowered)
+    en_score = sum(1 for word in ascii_words if word in _EN_PROSE_WORDS)
+    return vi_diacritic + vi_phrase, en_score, len(ascii_words)
+
+
+def detect_cv_language(profile: Mapping[str, Any]) -> Literal["vi", "en"]:
+    """Detect whether the candidate's CV prose is primarily Vietnamese or English."""
+    summary = str(profile.get("profile_summary") or "").strip()
+    if summary and len(_VI_DIACRITIC_WORD_RE.findall(summary.lower())) >= 2:
+        return "vi"
+
+    prose_parts: list[str] = []
+    headline = str(profile.get("headline") or "").strip()
+    if headline:
+        prose_parts.append(headline)
+
+    for exp in profile.get("experiences") or []:
+        if not isinstance(exp, Mapping):
+            continue
+        for field in ("description", "title"):
+            val = str(exp.get(field) or "").strip()
+            if val:
+                prose_parts.append(val)
+
+    primary_prose = " ".join(prose_parts).strip()
+    if len(primary_prose.split()) < 3 and summary:
+        primary_prose = f"{primary_prose} {summary}".strip()
+    if not primary_prose:
+        return "vi"
+
+    vi_score, en_score, ascii_count = _count_vi_and_en_signals(primary_prose)
+    if vi_score == 0 and (en_score >= 1 or ascii_count >= 4):
+        return "en"
+    if vi_score > 0 and en_score >= vi_score * 3:
+        return "en"
+    if vi_score > 0:
+        return "vi"
+    if en_score > 0:
+        return "en"
+    return "vi"
+
+
+def resolve_tailor_language(requested: str, profile: Mapping[str, Any]) -> Literal["vi", "en"]:
+    """Resolve explicit 'vi'/'en' override or auto-detect language from candidate CV."""
+    normalized = (requested or "auto").strip().lower()
+    if normalized == "vi":
+        return "vi"
+    if normalized == "en":
+        return "en"
+    return detect_cv_language(profile)
 
 
 def normalize_whitespace_lower(text: str) -> str:
@@ -175,9 +257,14 @@ def build_cv_tailor_user_prompt(
 ) -> str:
     """Assemble the user prompt with verbatim candidate evidence and target JD constraints."""
     lang_directive = (
-        "Viết toàn bộ `rewritten_text` và `project_recommendations` bằng tiếng Việt chuyên nghiệp."
+        "Viết `rewritten_bullets` (`original_text`, `rewritten_text`) bằng tiếng Việt "
+        "chuyên nghiệp; viết toàn bộ `project_recommendations` (`title`, `description`, "
+        "`estimated_effort`) bằng tiếng Việt."
         if language == "vi"
-        else "Write `rewritten_text` and `project_recommendations` in concise professional English."
+        else "Write `rewritten_bullets` (`original_text`, `rewritten_text`) strictly in concise, "
+        "professional ATS English (never translate English CV bullets into Vietnamese). "
+        "Keep ALL `project_recommendations` (`title`, `description`, `estimated_effort`) "
+        "explanations in clear Vietnamese."
     )
     evidence_block = _format_source_evidence_blocks(profile)
     unverified_str = ", ".join(unverified_missing_skills) if unverified_missing_skills else "(None)"

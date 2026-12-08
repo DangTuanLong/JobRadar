@@ -79,7 +79,7 @@ def compute_weighted_interview_score(rubric: RubricBreakdown) -> int:
 
 
 class CreateInterviewSessionRequest(BaseModel):
-    """Request payload to start a new personalized Mock Interview session."""
+    """Request payload to start or resume a personalized Mock Interview session."""
 
     match_id: UUID | None = None
     job_posting_id: UUID | None = None
@@ -88,6 +88,7 @@ class CreateInterviewSessionRequest(BaseModel):
         ge=MIN_INTERVIEW_TURNS,
         le=MAX_INTERVIEW_TURNS,
     )
+    force_new: bool = False
 
 
 class SubmitInterviewTurnRequest(BaseModel):

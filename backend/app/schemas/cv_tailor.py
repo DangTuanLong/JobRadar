@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 BulletSection = Literal["experience", "project", "summary"]
 EvidenceSource = Literal["cv", "github_repo"]
-TailorLanguage = Literal["vi", "en"]
+TailorLanguage = Literal["auto", "vi", "en"]
 
 MIN_EVIDENCE_EXCERPT_CHARS = 15
 MAX_REWRITTEN_BULLETS = 4
@@ -19,7 +19,7 @@ MAX_PROJECT_RECOMMENDATIONS = 3
 class TailorCvRequest(BaseModel):
     """Optional request body for POST /api/v1/matches/{match_id}/tailor-cv."""
 
-    language: TailorLanguage = "vi"
+    language: TailorLanguage = "auto"
     focus_skills: list[str] = Field(default_factory=list, max_length=10)
     force_refresh: bool = False
 
