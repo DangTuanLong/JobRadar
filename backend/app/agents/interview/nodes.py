@@ -10,6 +10,7 @@ from google.genai import types
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ValidationError
 
+from app.agents.interview.plan_store import normalize_planned_questions
 from app.agents.interview.state import (
     FALLBACK_TOPICS,
     InterviewGraphState,
@@ -113,7 +114,8 @@ async def generate_opening_question_node(
     state: InterviewGraphState,
     config: RunnableConfig,
 ) -> dict[str, Any]:
-    """Generate Turn 1 project-grounded opening question using GEMINI_MODEL_INTERVIEW."""
+    """Generate Turn 1 opening question and cohesive session question plan."""
+    total_turns = int(state.get("total_turns") or DEFAULT_INTERVIEW_TOTAL_TURNS)
     focus = state.get("focus_areas") or [FALLBACK_TOPICS[0]]
     first_skill = str(state.get("current_target_skill") or focus[0])
     prompt = build_opening_question_prompt(
@@ -121,6 +123,8 @@ async def generate_opening_question_node(
         job_context=state.get("job_context") or {},
         focus_areas=focus,
         first_skill=first_skill,
+        total_turns=total_turns,
+        avoid_questions=state.get("avoid_questions"),
     )
     out: LLMOpeningQuestionOutput = await _call_interview_structured(
         "interview_opening_question",
@@ -128,9 +132,19 @@ async def generate_opening_question_node(
         LLMOpeningQuestionOutput,
         _get_gemini_from_config(config),
     )
+    opening_q = out.opening_question.strip()
+    resolved_first = out.target_skill.strip() or first_skill
+    planned = normalize_planned_questions(
+        opening_question=opening_q,
+        first_skill=resolved_first,
+        focus_areas=focus,
+        raw_upcoming=out.upcoming_questions,
+        total_turns=total_turns,
+    )
     return {
-        "opening_question": out.opening_question.strip(),
-        "current_target_skill": out.target_skill.strip() or first_skill,
+        "opening_question": opening_q,
+        "current_target_skill": resolved_first,
+        "planned_questions": planned,
         "session_status": "IN_PROGRESS",
     }
 
@@ -163,6 +177,7 @@ async def evaluate_turn_node(
         current_skill=current_skill,
         answer_text=str(state.get("answer_text") or ""),
         next_skill=next_skill,
+        planned_next_question=state.get("planned_next_question"),
     )
     out: LLMTurnPlanOutput = await _call_interview_structured(
         "interview_turn_evaluation",
@@ -247,6 +262,7 @@ async def stream_next_question_tokens(
         answer_text=str(state.get("answer_text") or ""),
         next_skill=str(state.get("next_target_skill") or FALLBACK_TOPICS[0]),
         follow_up_angle=str(state.get("follow_up_angle") or ""),
+        planned_next_question=state.get("planned_next_question"),
     )
     model_name = settings.GEMINI_MODEL_INTERVIEW.strip()
     cfg = types.GenerateContentConfig(

@@ -18,11 +18,12 @@ from app.agents.interview.nodes import (
     route_turn_mode,
     stream_next_question_tokens,
 )
+from app.agents.interview.plan_store import InterviewPlanStore, default_plan_store
 from app.agents.interview.state import (
     InterviewGraphState,
     extract_job_context,
-    find_or_abandon_active_session,
     resolve_interview_target,
+    resume_or_cleanup_active_session,
     to_session_response,
 )
 from app.core.exceptions import AppException
@@ -79,11 +80,13 @@ class MockInterviewAgent:
         match_repo: MatchRepository | None = None,
         profile_repo: ProfileRepository | None = None,
         gemini_client: genai.Client | None = None,
+        plan_store: InterviewPlanStore | None = None,
     ) -> None:
         self._repo = interview_repo if interview_repo is not None else InterviewRepository()
         self._match_repo = match_repo if match_repo is not None else MatchRepository()
         self._profile_repo = profile_repo if profile_repo is not None else ProfileRepository()
         self._gemini = gemini_client
+        self._plan_store = plan_store if plan_store is not None else default_plan_store
 
     async def start_session(
         self,
@@ -104,33 +107,27 @@ class MockInterviewAgent:
             job_posting_id=job_posting_id,
         )
         jp_meta = {"title": job_ctx["job_title"], "companies": {"name": job_ctx["company_name"]}}
-        existing = await find_or_abandon_active_session(
+        resumed = await resume_or_cleanup_active_session(
             self._repo,
             user_id,
             match_id=m_id,
             job_posting_id=jp_id,
             company_id=company_id,
+            jp_meta=jp_meta,
             force_new=force_new,
         )
-        if existing is not None:
-            existing_id = str(existing["id"])
-            existing_turns = await self._repo.list_turns_for_session(existing_id, user_id)
-            if existing_turns:
-                if m_id and str(existing.get("match_id") or "") != m_id:
-                    await self._repo.update_session_for_user(
-                        existing_id, user_id, {"match_id": m_id}
-                    )
-                    existing = {**existing, "match_id": m_id}
-                if not existing.get("job_postings"):
-                    existing = {**existing, "job_postings": jp_meta}
-                return to_session_response(existing, existing_turns)
-            await self._repo.update_session_for_user(existing_id, user_id, {"status": "ABANDONED"})
+        if resumed is not None:
+            return resumed
 
+        avoid_qs = self._plan_store.get_recent_questions(
+            user_id, match_id=m_id, job_posting_id=jp_id, company_id=company_id
+        )
         init_state: InterviewGraphState = {
             "user_id": user_id,
             "total_turns": total_turns,
             "candidate_profile": profile,
             "job_context": job_ctx,
+            "avoid_questions": avoid_qs,
         }
         result = await start_session_graph.ainvoke(
             init_state, config={"configurable": {"gemini_client": self._gemini}}
@@ -142,6 +139,13 @@ class MockInterviewAgent:
             job_posting_id=jp_id,
             total_turns=total_turns,
             focus_areas=list(result.get("focus_areas") or []),
+        )
+        self._plan_store.save_session_plan(
+            session_row=session_row,
+            company_id=company_id,
+            profile=profile,
+            job_context=job_ctx,
+            planned_questions=result.get("planned_questions") or [],
         )
         turn_row = await self._repo.create_turn(
             session_id=str(session_row["id"]),
@@ -183,6 +187,7 @@ class MockInterviewAgent:
         focus_list = list(session.get("focus_areas") or [])
         current_skill = str(last_ask.get("target_skill") or (focus_list[0] if focus_list else ""))
 
+        planned_next = self._plan_store.get_planned_question(session_id, current_turn + 1)
         eval_state = await interview_turn_graph.ainvoke(
             {
                 "session_id": session_id,
@@ -197,6 +202,7 @@ class MockInterviewAgent:
                 "answer_text": answer_text.strip(),
                 "input_mode": input_mode,
                 "skip_question_generation": True,
+                "planned_next_question": planned_next,
             },
             config={"configurable": {"gemini_client": self._gemini}},
         )
@@ -226,24 +232,20 @@ class MockInterviewAgent:
                     "summary_feedback": eval_state["summary_feedback"],
                 },
             )
-            yield {
-                "event": "turn_complete",
-                "data": {
-                    "turn_number": current_turn,
-                    "next_question": closing,
-                    "target_skill": current_skill,
-                    "turn_feedback": eval_state.get("turn_feedback"),
-                    "is_final_turn": True,
-                },
+            tc_data = {
+                "turn_number": current_turn,
+                "next_question": closing,
+                "target_skill": current_skill,
+                "turn_feedback": eval_state.get("turn_feedback"),
+                "is_final_turn": True,
             }
-            yield {
-                "event": "evaluation",
-                "data": {
-                    "overall_score": eval_state["overall_score"],
-                    "rubric_breakdown": eval_state["rubric_breakdown"],
-                    "summary_feedback": eval_state["summary_feedback"],
-                },
+            ev_data = {
+                "overall_score": eval_state["overall_score"],
+                "rubric_breakdown": eval_state["rubric_breakdown"],
+                "summary_feedback": eval_state["summary_feedback"],
             }
+            yield {"event": "turn_complete", "data": tc_data}
+            yield {"event": "evaluation", "data": ev_data}
             yield {"event": "done", "data": {"session_status": "COMPLETED"}}
             return
 
@@ -265,16 +267,14 @@ class MockInterviewAgent:
             target_skill=next_skill,
         )
         await self._repo.update_session_for_user(session_id, user_id, {"current_turn": next_turn})
-        yield {
-            "event": "turn_complete",
-            "data": {
-                "turn_number": next_turn,
-                "next_question": next_question,
-                "target_skill": next_skill,
-                "turn_feedback": eval_state.get("turn_feedback"),
-                "is_final_turn": False,
-            },
+        next_tc = {
+            "turn_number": next_turn,
+            "next_question": next_question,
+            "target_skill": next_skill,
+            "turn_feedback": eval_state.get("turn_feedback"),
+            "is_final_turn": False,
         }
+        yield {"event": "turn_complete", "data": next_tc}
         yield {"event": "done", "data": {"session_status": "IN_PROGRESS"}}
 
     async def process_candidate_turn(

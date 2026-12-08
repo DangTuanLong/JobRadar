@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-INTERVIEW_PROMPT_VERSION = "v1.0.0"
+INTERVIEW_PROMPT_VERSION = "v1.1.0"
 
 INTERVIEWER_SYSTEM_INSTRUCTION = """Bạn là Tech Lead / Engineering Manager dày dặn kinh nghiệm đang
 trực tiếp phỏng vấn ứng viên ngành CNTT bằng tiếng Việt tự nhiên, chuyên nghiệp, cởi mở nhưng sâu
@@ -103,17 +103,46 @@ def build_opening_question_prompt(
     job_context: Mapping[str, Any],
     focus_areas: Sequence[str],
     first_skill: str,
+    total_turns: int = 5,
+    avoid_questions: Sequence[str] | None = None,
 ) -> str:
-    """Build prompt for Turn 1 opening question anchored to candidate's real project."""
+    """Build prompt for Turn 1 opening question and cohesive session question plan."""
+    upcoming_specs = [
+        f"- Lượt {idx + 1} (`turn_number`={idx + 1}, `target_skill`='{skill}')"
+        for idx, skill in enumerate(focus_areas)
+        if idx >= 1 and (idx + 1) <= total_turns
+    ]
+    upcoming_block = (
+        "\n".join(upcoming_specs)
+        if upcoming_specs
+        else "- Không có lượt kế tiếp."
+    )
+    avoid_list = [q.strip() for q in (avoid_questions or []) if q and q.strip()][:5]
+    avoid_block = (
+        "\n=== CÁC CÂU HỎI ĐÃ DÙNG Ở PHIÊN TRƯỚC (TUYỆT ĐỐI KHÔNG LẶP LẠI) ===\n"
+        + "\n".join(f"- {q}" for q in avoid_list)
+        + "\nHãy khai thác tình huống/góc nhìn kỹ thuật mới, không lặp lại các câu trên.\n"
+        if avoid_list
+        else ""
+    )
     return (
         f"Prompt Version: {INTERVIEW_PROMPT_VERSION}\n"
         f"{_summarize_job_context(job_context)}\n\n"
         f"=== HỒ SƠ & DỰ ÁN ỨNG VIÊN ===\n{_summarize_profile_context(profile)}\n\n"
-        f"Danh sách chủ đề phiên phỏng vấn: {', '.join(focus_areas)}\n"
-        f"Kỹ năng mục tiêu lượt 1 (`target_skill`): {first_skill}\n\n"
-        "Hãy chào ngắn gọn ứng viên và đặt ngay câu hỏi mở đầu Lượt 1 bằng tiếng Việt, xoáy trực "
-        f"tiếp vào cách ứng viên đã áp dụng hoặc thiết kế liên quan đến '{first_skill}' trong một "
-        "dự án/repo cụ thể có thật trong hồ sơ trên."
+        f"Danh sách chủ đề xuyên suốt {total_turns} lượt: {', '.join(focus_areas)}\n"
+        f"Kỹ năng mục tiêu Lượt 1 (`target_skill`): {first_skill}\n"
+        f"{avoid_block}\n"
+        "Hãy thiết kế một kịch bản phỏng vấn liền mạch theo một mạch dự án xuyên suốt:\n"
+        "1. `opening_question` & `target_skill`: Chào ngắn gọn ứng viên và đặt ngay câu hỏi mở "
+        f"đầu Lượt 1 bằng tiếng Việt xoáy trực tiếp vào cách ứng viên đã thiết kế/áp dụng "
+        f"'{first_skill}' trong một dự án/repo cụ thể có thật trong hồ sơ.\n"
+        f"2. `upcoming_questions`: Lập sẵn câu hỏi cốt lõi (`core_question`) cho các lượt kế tiếp "
+        "nối tiếp tự nhiên từ kiến trúc dự án hiện tại của ứng viên sang bài toán thực chiến tại "
+        "vị trí công ty ứng tuyển theo đúng thứ tự:\n"
+        f"{upcoming_block}\n"
+        "Lưu ý cho mỗi `core_question` trong `upcoming_questions`: chỉ viết phần câu hỏi kỹ thuật "
+        "trọng tâm bằng tiếng Việt (1-2 câu rõ ràng, không viết lời khen hay lời chào mở đầu vì "
+        "phần phản hồi cầu nối sẽ được sinh trực tiếp sau mỗi câu trả lời của ứng viên)."
     )
 
 
@@ -127,8 +156,19 @@ def build_turn_evaluation_prompt(
     current_skill: str,
     answer_text: str,
     next_skill: str,
+    planned_next_question: str | None = None,
 ) -> str:
-    """Build prompt to evaluate candidate's answer and plan the angle for next_skill."""
+    """Build prompt to evaluate candidate's answer and plan the bridge for next_skill."""
+    clean_plan = (planned_next_question or "").strip()
+    step2 = (
+        f"2. Đề xuất `follow_up_angle` (1 câu ngắn) gợi ý cách bắc cầu tự nhiên từ một chi tiết "
+        f"cụ thể trong câu trả lời vừa rồi sang câu hỏi Lượt {current_turn + 1} đã lên kế hoạch "
+        f"về '{next_skill}': \"{clean_plan}\"."
+        if clean_plan
+        else f"2. Đề xuất `follow_up_angle` ngắn gọn để chuyển sang câu hỏi Lượt "
+        f"{current_turn + 1} kiểm tra chủ đề kế tiếp '{next_skill}' (nếu thuộc missing_skills, "
+        "hãy hỏi tình huống)."
+    )
     return (
         f"Prompt Version: {INTERVIEW_PROMPT_VERSION}\n"
         f"{_summarize_job_context(job_context)}\n\n"
@@ -139,8 +179,7 @@ def build_turn_evaluation_prompt(
         "Nhiệm vụ:\n"
         "1. Đánh giá câu trả lời vừa rồi vào `turn_feedback` (`score_hint`: good/partial/weak và "
         "`key_takeaway` 1-2 câu tiếng Việt cụ thể, mang tính xây dựng).\n"
-        f"2. Đề xuất `follow_up_angle` ngắn gọn để chuyển sang câu hỏi Lượt {current_turn + 1} "
-        f"kiểm tra chủ đề kế tiếp '{next_skill}' (nếu thuộc missing_skills, hãy hỏi tình huống)."
+        f"{step2}"
     )
 
 
@@ -154,18 +193,40 @@ def build_streaming_next_question_prompt(
     answer_text: str,
     next_skill: str,
     follow_up_angle: str,
+    planned_next_question: str | None = None,
 ) -> str:
     """Build plain-text streaming prompt for real-time SSE generation of the next question."""
+    clean_plan = (planned_next_question or "").strip()
+    if clean_plan:
+        directive = (
+            f"Câu hỏi cốt lõi đã lên kế hoạch cho Lượt {current_turn + 1}/{total_turns} "
+            f"(chủ đề '{next_skill}'):\n\"{clean_plan}\"\n"
+            f"Gợi ý bắc cầu: {follow_up_angle}\n\n"
+            "Hãy viết trực tiếp lời phản hồi của Tech Lead bằng tiếng Việt tự nhiên (KHÔNG bọc "
+            "JSON, KHÔNG tiêu đề markdown) liền mạch gồm 2 phần:\n"
+            f"1. Cầu nối phản hồi trực tiếp (1-2 câu): Phản hồi cụ thể vào ý kỹ thuật ứng viên "
+            f"vừa trả lời ở Lượt {current_turn} (ghi nhận điểm đúng hoặc góp ý ngắn gọn nếu còn "
+            f"thiếu), rồi dẫn mạch tự nhiên sang chủ đề '{next_skill}'.\n"
+            f"2. Đặt câu hỏi Lượt {current_turn + 1}: Đưa ra câu hỏi dựa đúng trên Câu hỏi cốt "
+            "lõi đã lên kế hoạch ở trên (được phép chỉnh nhẹ vài từ nối đầu câu cho mượt ngữ "
+            "pháp với câu cầu nối, nhưng BẮT BUỘC giữ nguyên 100% bài toán và ý hỏi kỹ thuật cốt "
+            "lõi, không tự ý đổi sang câu hỏi khác)."
+        )
+    else:
+        directive = (
+            f"Định hướng câu hỏi Lượt {current_turn + 1}/{total_turns} (chủ đề '{next_skill}'): "
+            f"{follow_up_angle}\n\n"
+            "Hãy viết trực tiếp lời phản hồi của Tech Lead bằng tiếng Việt tự nhiên (KHÔNG bọc "
+            "JSON, KHÔNG tiêu đề markdown): ghi nhận ngắn gọn 1 câu về ý vừa trả lời của ứng "
+            f"viên, sau đó đặt ĐÚNG 1 câu hỏi thực chiến cho Lượt {current_turn + 1} xoay quanh "
+            f"'{next_skill}'."
+        )
     return (
         f"{_summarize_job_context(job_context)}\n\n"
         f"=== HỒ SƠ ỨNG VIÊN ===\n{_summarize_profile_context(profile)}\n\n"
         f"=== LỊCH SỬ HỘI THOẠI ===\n{_format_turns_transcript(turns_history)}\n"
         f"[Lượt {current_turn} - Ứng viên]: {answer_text.strip()}\n\n"
-        f"Định hướng câu hỏi Lượt {current_turn + 1}/{total_turns} (chủ đề '{next_skill}'): "
-        f"{follow_up_angle}\n\n"
-        "Hãy viết trực tiếp lời phản hồi của Tech Lead bằng tiếng Việt tự nhiên (KHÔNG bọc JSON, "
-        "KHÔNG tiêu đề markdown): ghi nhận ngắn gọn 1 câu về ý vừa trả lời của ứng viên, sau đó "
-        f"đặt ĐÚNG 1 câu hỏi thực chiến cho Lượt {current_turn + 1} xoay quanh '{next_skill}'."
+        f"{directive}"
     )
 
 

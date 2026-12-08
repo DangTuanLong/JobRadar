@@ -41,6 +41,9 @@ class InterviewGraphState(TypedDict, total=False):
     answer_text: str
     input_mode: str
     skip_question_generation: bool
+    avoid_questions: list[str]
+    planned_questions: list[dict[str, Any]]
+    planned_next_question: str | None
 
     current_target_skill: str
     next_target_skill: str
@@ -178,34 +181,47 @@ def match_active_session_for_target(
     return None
 
 
-async def find_or_abandon_active_session(
+async def resume_or_cleanup_active_session(
     interview_repo: Any,
     user_id: str,
     *,
     match_id: str | None,
     job_posting_id: str | None,
     company_id: str | None,
+    jp_meta: Mapping[str, Any],
     force_new: bool,
-) -> dict[str, Any] | None:
-    """Return matching active session if resuming, else mark active target sessions ABANDONED."""
+) -> InterviewSessionResponse | None:
+    """Resume active session with non-empty turns, or mark stale/forced sessions ABANDONED."""
     list_active = getattr(interview_repo, "list_active_sessions_for_user", None)
     active_rows = list(await list_active(user_id)) if callable(list_active) else []
-    if not force_new:
-        return match_active_session_for_target(
-            active_rows, match_id=match_id, job_posting_id=job_posting_id, company_id=company_id
-        )
+    if force_new:
+        remaining = list(active_rows)
+        while (
+            hit := match_active_session_for_target(
+                remaining, match_id=match_id, job_posting_id=job_posting_id, company_id=company_id
+            )
+        ) is not None:
+            hit_id = str(hit["id"])
+            await interview_repo.update_session_for_user(hit_id, user_id, {"status": "ABANDONED"})
+            remaining = [row for row in remaining if str(row.get("id") or "") != hit_id]
+        return None
 
-    remaining = list(active_rows)
-    while True:
-        hit = match_active_session_for_target(
-            remaining, match_id=match_id, job_posting_id=job_posting_id, company_id=company_id
-        )
-        if hit is None:
-            break
-        hit_id = str(hit["id"])
-        await interview_repo.update_session_for_user(hit_id, user_id, {"status": "ABANDONED"})
-        remaining = [row for row in remaining if str(row.get("id") or "") != hit_id]
-    return None
+    existing = match_active_session_for_target(
+        active_rows, match_id=match_id, job_posting_id=job_posting_id, company_id=company_id
+    )
+    if existing is None:
+        return None
+    existing_id = str(existing["id"])
+    existing_turns = await interview_repo.list_turns_for_session(existing_id, user_id)
+    if not existing_turns:
+        await interview_repo.update_session_for_user(existing_id, user_id, {"status": "ABANDONED"})
+        return None
+    if match_id and str(existing.get("match_id") or "") != match_id:
+        await interview_repo.update_session_for_user(existing_id, user_id, {"match_id": match_id})
+        existing = {**existing, "match_id": match_id}
+    if not existing.get("job_postings"):
+        existing = {**existing, "job_postings": dict(jp_meta)}
+    return to_session_response(existing, existing_turns)
 
 
 async def resolve_interview_target(

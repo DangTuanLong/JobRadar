@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 InterviewSessionStatus = Literal["IN_PROGRESS", "COMPLETED", "ABANDONED"]
 InterviewTurnRole = Literal["interviewer", "candidate"]
@@ -29,11 +29,26 @@ class TurnFeedback(BaseModel):
     key_takeaway: str = Field(min_length=5, max_length=500)
 
 
+class LLMPlannedTurnQuestion(BaseModel):
+    """Planned core technical question for an upcoming interview turn (Turns 2..N)."""
+
+    turn_number: int = Field(ge=2, le=MAX_INTERVIEW_TURNS)
+    target_skill: str = Field(min_length=1, max_length=100)
+    core_question: str = Field(min_length=15, max_length=1000)
+
+
 class LLMOpeningQuestionOutput(BaseModel):
-    """Gemini Structured Output for Turn 1 opening question."""
+    """Gemini Structured Output for Turn 1 opening question and cohesive session question plan."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "required": ["opening_question", "target_skill", "upcoming_questions"],
+        }
+    )
 
     opening_question: str = Field(min_length=15, max_length=1200)
     target_skill: str = Field(min_length=1, max_length=100)
+    upcoming_questions: list[LLMPlannedTurnQuestion] = Field(default_factory=list)
 
 
 class LLMTurnPlanOutput(BaseModel):
