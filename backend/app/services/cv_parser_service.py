@@ -22,7 +22,6 @@ from app.core.constants import (
     MIME_PNG,
     PDF_MAGIC_BYTES,
     PNG_MAGIC_BYTES,
-    SKILL_LEVEL_RANK,
     VerificationSource,
 )
 from app.core.exceptions import AppException
@@ -33,10 +32,12 @@ from app.prompts.cv_extraction import (
 )
 from app.schemas.profile import (
     CandidateProfileExtracted,
+    ExperienceItem,
     ExternalLinks,
     SkillItem,
     normalize_url,
 )
+from app.services.enrichment.enrichment_service import deduplicate_cv_skills
 from app.services.gemini_client import (
     build_thinking_config,
     call_gemini_with_fallback,
@@ -134,28 +135,16 @@ def extract_pdf_links_sync(pdf_bytes: bytes) -> list[str]:
         doc.close()
 
 
-def _deduplicate_skills(skills: list[SkillItem], *, verified_sources: list[str]) -> list[SkillItem]:
-    """Merge duplicate skills case-insensitively, keeping the highest proficiency level."""
-    merged: dict[str, SkillItem] = {}
-    for skill in skills:
-        key = skill.name.strip().lower()
-        if not key:
-            continue
-        candidate = SkillItem(
-            name=skill.name.strip(),
-            category=skill.category,
-            level=skill.level,
-            verified_by=list(verified_sources),
-        )
-        existing = merged.get(key)
-        if existing is None:
-            merged[key] = candidate
-            continue
-        if SKILL_LEVEL_RANK[candidate.level] > SKILL_LEVEL_RANK[existing.level]:
-            existing.level = candidate.level
-        if existing.category == "other" and candidate.category != "other":
-            existing.category = candidate.category
-    return list(merged.values())
+def _deduplicate_skills(
+    skills: list[SkillItem],
+    *,
+    verified_sources: list[str],
+    experiences: list[ExperienceItem] | None = None,
+) -> list[SkillItem]:
+    """Merge duplicate CV skills, preserve provenance, and attach fallback CV evidence."""
+    return deduplicate_cv_skills(
+        skills, verified_sources=verified_sources, experiences=experiences or ()
+    )
 
 
 def _merge_external_links(links: ExternalLinks, extracted_urls: list[str]) -> ExternalLinks:
@@ -204,7 +193,9 @@ def _postprocess_extracted_profile(
         full_name=profile.full_name.strip() if profile.full_name else None,
         headline=profile.headline.strip() if profile.headline else None,
         years_of_experience=profile.years_of_experience,
-        skills=_deduplicate_skills(profile.skills, verified_sources=verified_sources),
+        skills=_deduplicate_skills(
+            profile.skills, verified_sources=verified_sources, experiences=profile.experiences
+        ),
         experiences=profile.experiences,
         external_links=_merge_external_links(profile.external_links, extracted_urls),
         profile_summary=profile.profile_summary.strip() if profile.profile_summary else None,

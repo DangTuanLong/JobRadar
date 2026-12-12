@@ -18,7 +18,7 @@ from app.core.constants import (
     GITHUB_TOP_REPOS_LIMIT,
 )
 from app.core.logging import get_logger
-from app.schemas.profile import normalize_url
+from app.schemas.profile import GitHubRepoSummary, normalize_url
 from app.services.enrichment.cache import TTLCache, enrichment_cache, make_github_cache_key
 
 logger = get_logger(__name__)
@@ -28,32 +28,12 @@ USER_AGENT_HEADER = "JobRadar-Backend"
 
 _SYSTEM_GITHUB_PATHS = frozenset(
     {
-        "about",
-        "apps",
-        "codespaces",
-        "collections",
-        "copilot",
-        "enterprise",
-        "events",
-        "explore",
-        "features",
-        "issues",
-        "join",
-        "login",
-        "marketplace",
-        "notifications",
-        "orgs",
-        "pricing",
-        "pulls",
-        "search",
-        "security",
-        "settings",
-        "signup",
-        "sponsors",
-        "topics",
-        "trending",
+        "about", "apps", "codespaces", "collections", "copilot", "enterprise", "events",
+        "explore", "features", "issues", "join", "login", "marketplace", "notifications",
+        "orgs", "pricing", "pulls", "search", "security", "settings", "signup", "sponsors",
+        "topics", "trending",
     }
-)
+)  # fmt: skip
 _GITHUB_USERNAME_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}$")
 
 
@@ -68,6 +48,7 @@ class GitHubEnrichmentData(BaseModel):
     topics: list[str] = Field(default_factory=list)
     highlights: list[str] = Field(default_factory=list)
     readme_excerpts: list[str] = Field(default_factory=list)
+    repos: list[GitHubRepoSummary] = Field(default_factory=list)
     error: str | None = None
 
 
@@ -203,47 +184,71 @@ async def fetch_github_enrichment(
         )
         top_repos = non_fork_repos[:GITHUB_TOP_REPOS_LIMIT]
 
-        readme_tasks = [
-            _fetch_repo_readme(client, username, str(repo.get("name")))
+        named_repos = [
+            (str(repo.get("name")).strip(), repo)
             for repo in top_repos
-            if repo.get("name")
+            if isinstance(repo.get("name"), str) and str(repo.get("name")).strip()
         ]
+        readme_tasks = [_fetch_repo_readme(client, username, name) for name, _ in named_repos]
         readme_results = (
             await asyncio.gather(*readme_tasks, return_exceptions=True) if readme_tasks else []
         )
-        readme_excerpts = [
-            res for res in readme_results if isinstance(res, str) and res.strip()
-        ]
+        readme_by_repo: dict[str, str] = {}
+        readme_excerpts: list[str] = []
+        for (repo_name, _), res in zip(named_repos, readme_results, strict=False):
+            if isinstance(res, str) and res.strip():
+                readme_by_repo[repo_name] = res
+                readme_excerpts.append(res)
 
         languages: list[str] = []
         topics: list[str] = []
         highlights: list[str] = []
+        repo_summaries: list[GitHubRepoSummary] = []
         seen_langs: set[str] = set()
         seen_topics: set[str] = set()
 
         for repo in top_repos:
             lang = repo.get("language")
+            clean_lang_or_none: str | None = None
             if isinstance(lang, str) and lang.strip():
-                clean_lang = lang.strip()
-                if clean_lang.lower() not in seen_langs:
-                    seen_langs.add(clean_lang.lower())
-                    languages.append(clean_lang)
+                clean_lang_or_none = lang.strip()
+                if clean_lang_or_none.lower() not in seen_langs:
+                    seen_langs.add(clean_lang_or_none.lower())
+                    languages.append(clean_lang_or_none)
 
+            repo_topics: list[str] = []
             for topic in repo.get("topics") or []:
                 if isinstance(topic, str) and topic.strip():
                     clean_topic = topic.strip()
+                    repo_topics.append(clean_topic)
                     if clean_topic.lower() not in seen_topics:
                         seen_topics.add(clean_topic.lower())
                         topics.append(clean_topic)
 
-            repo_name = str(repo.get("name") or "repo")
-            stars = int(repo.get("stargazers_count") or 0)
+            repo_name = str(repo.get("name") or "repo").strip() or "repo"
+            stars = max(0, int(repo.get("stargazers_count") or 0))
             desc = str(repo.get("description") or "").strip()
-            lang_label = str(repo.get("language") or "Unknown")
+            lang_label = clean_lang_or_none or "Unknown"
             summary = f"{repo_name} ({lang_label}, {stars}★)"
             if desc:
                 summary = f"{summary}: {desc[:120]}"
             highlights.append(summary)
+
+            raw_html_url = repo.get("html_url")
+            repo_url = (
+                normalize_url(raw_html_url) if isinstance(raw_html_url, str) else None
+            ) or f"https://github.com/{username}/{repo_name}"
+            repo_summaries.append(
+                GitHubRepoSummary(
+                    name=repo_name,
+                    html_url=repo_url,
+                    language=clean_lang_or_none,
+                    stars=stars,
+                    topics=repo_topics,
+                    description=desc or None,
+                    readme_excerpt=readme_by_repo.get(repo_name),
+                )
+            )
 
         total_stars = sum(int(r.get("stargazers_count") or 0) for r in non_fork_repos)
         public_repos = int(user_data.get("public_repos") or len(non_fork_repos))
@@ -256,6 +261,7 @@ async def fetch_github_enrichment(
             topics=topics,
             highlights=highlights,
             readme_excerpts=readme_excerpts,
+            repos=repo_summaries,
         )
         active_cache.set(cache_key, result.model_dump())
         return result

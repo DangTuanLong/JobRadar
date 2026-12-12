@@ -5,17 +5,24 @@ from __future__ import annotations
 from typing import Any
 
 from google import genai
+from pydantic import ValidationError
 
-from app.core.constants import EMBEDDING_TASK_QUERY, SKILL_LEVEL_RANK
+from app.core.constants import EMBEDDING_TASK_QUERY
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
 from app.db.repositories.profile_repository import ProfileRepository
 from app.schemas.profile import (
     CandidateProfileResponse,
     CandidateProfileUpdate,
+    SkillEvidenceItem,
     SkillItem,
 )
 from app.services.embedding_service import build_profile_embedding_text, generate_embedding
+from app.services.enrichment.skill_provenance import (
+    MANUAL_SKILL_SOURCE_LABEL,
+    deduplicate_evidence_items,
+    merge_skill_items,
+)
 
 logger = get_logger(__name__)
 
@@ -31,38 +38,49 @@ _EMBEDDING_TRIGGER_FIELDS = frozenset(
 )
 
 
-def _deduplicate_profile_skills(skills: list[SkillItem]) -> list[dict[str, Any]]:
-    """Deduplicate edited skills case-insensitively, keeping highest level and merged sources."""
-    merged: dict[str, SkillItem] = {}
-    for skill in skills:
-        key = skill.name.strip().lower()
-        if not key:
+def _parse_existing_skills(raw_skills: list[Any] | None) -> dict[str, SkillItem]:
+    parsed: dict[str, SkillItem] = {}
+    for raw in raw_skills or []:
+        if not isinstance(raw, (dict, SkillItem)):
             continue
+        try:
+            item = raw if isinstance(raw, SkillItem) else SkillItem.model_validate(raw)
+        except ValidationError:
+            continue
+        parsed[item.name.strip().lower()] = item
+    return parsed
 
-        cleaned_sources: list[str] = []
-        for source in skill.verified_by:
-            val = source.strip()
-            if val and val not in cleaned_sources:
-                cleaned_sources.append(val)
 
-        existing = merged.get(key)
-        if existing is None:
-            merged[key] = SkillItem(
-                name=skill.name.strip(),
-                category=skill.category,
-                level=skill.level,
-                verified_by=cleaned_sources,
+def _deduplicate_profile_skills(
+    skills: list[SkillItem],
+    *,
+    existing_skills: list[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Deduplicate edited skills, preserve existing provenance, and tag manual skills."""
+    existing_by_key = _parse_existing_skills(existing_skills)
+    merged = merge_skill_items(skills)
+    for key, item in merged.items():
+        if key in existing_by_key:
+            prev = existing_by_key[key]
+            item.evidence_items = deduplicate_evidence_items(
+                [*prev.evidence_items, *item.evidence_items]
             )
+            if item.level_rationale is None:
+                item.level_rationale = prev.level_rationale
             continue
-
-        if SKILL_LEVEL_RANK[skill.level] > SKILL_LEVEL_RANK[existing.level]:
-            existing.level = skill.level
-        if existing.category == "other" and skill.category != "other":
-            existing.category = skill.category
-        for source in cleaned_sources:
-            if source not in existing.verified_by:
-                existing.verified_by.append(source)
-
+        if not item.evidence_items:
+            item.evidence_items = [
+                SkillEvidenceItem(
+                    source_type="cv",
+                    source_label=MANUAL_SKILL_SOURCE_LABEL,
+                    proof_excerpt=(
+                        f"Kỹ năng {item.name} được người dùng tự khai báo trên hồ sơ "
+                        f"(mức {item.level})."
+                    ),
+                )
+            ]
+        if not item.verified_by:
+            item.verified_by = ["cv"]
     return [item.model_dump() for item in merged.values()]
 
 
@@ -117,7 +135,11 @@ class ProfileService:
         if "years_of_experience" in provided_fields and payload.years_of_experience is not None:
             update_data["years_of_experience"] = payload.years_of_experience
         if "skills" in provided_fields and payload.skills is not None:
-            update_data["skills"] = _deduplicate_profile_skills(payload.skills)
+            raw_existing = existing.get("skills")
+            update_data["skills"] = _deduplicate_profile_skills(
+                payload.skills,
+                existing_skills=raw_existing if isinstance(raw_existing, list) else None,
+            )
         if "experiences" in provided_fields and payload.experiences is not None:
             update_data["experiences"] = [exp.model_dump() for exp in payload.experiences]
         if "external_links" in provided_fields and payload.external_links is not None:

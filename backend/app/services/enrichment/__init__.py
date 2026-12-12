@@ -1,4 +1,4 @@
-"""Asynchronous profile enrichment services (GitHub REST API & Jina Reader)."""
+"""Asynchronous profile enrichment services (GitHub REST API, Jina Reader & Skill Provenance)."""
 
 from app.services.enrichment.cache import TTLCache, enrichment_cache
 from app.services.enrichment.enrichment_service import (
@@ -16,6 +16,7 @@ from app.services.enrichment.jina_client import (
     fetch_jina_portfolio,
     validate_safe_public_url,
 )
+from app.services.enrichment.skill_provenance import deduplicate_evidence_items
 
 __all__ = [
     "EnrichedProfileResult",
@@ -23,6 +24,7 @@ __all__ = [
     "JinaEnrichmentData",
     "TTLCache",
     "cross_verify_skills",
+    "deduplicate_evidence_items",
     "enrich_profile",
     "enrichment_cache",
     "extract_github_username",

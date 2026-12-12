@@ -20,6 +20,12 @@ SkillCategory = Literal[
 ]
 SkillLevel = Literal["beginner", "intermediate", "advanced", "expert"]
 ExperienceType = Literal["work", "project", "education", "other"]
+SkillEvidenceSource = Literal["cv", "github", "portfolio", "linkedin_pdf"]
+
+_SOURCE_TYPE_ALIASES: dict[str, str] = {
+    "github_repo": "github",
+    "linkedin": "linkedin_pdf",
+}
 
 _IGNORED_URL_PREFIXES = ("mailto:", "tel:", "javascript:", "data:", "sms:")
 _TRAILING_URL_JUNK = ".,;)>]}\"'`"
@@ -62,6 +68,70 @@ def normalize_url(raw_url: str | None) -> str | None:
     return urlunsplit((scheme, netloc, normalized_path, parsed.query, ""))
 
 
+class SkillEvidenceItem(BaseModel):
+    """Concrete provenance item explaining where a skill was observed."""
+
+    source_type: SkillEvidenceSource = "cv"
+    source_label: str = Field(min_length=1)
+    source_url: str | None = None
+    proof_excerpt: str = Field(min_length=1)
+
+    @field_validator("source_type", mode="before")
+    @classmethod
+    def normalize_source_type(cls, value: Any) -> Any:
+        if value is None:
+            return "cv"
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            return _SOURCE_TYPE_ALIASES.get(cleaned, cleaned)
+        return value
+
+    @field_validator("source_label", "proof_excerpt")
+    @classmethod
+    def normalize_required_text(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Evidence text field must not be blank.")
+        return cleaned
+
+    @field_validator("source_url", mode="before")
+    @classmethod
+    def validate_source_url(cls, value: Any) -> str | None:
+        return normalize_url(value) if isinstance(value, str) else None
+
+
+class GitHubRepoSummary(BaseModel):
+    """Structured GitHub repository summary stored inside enrichment_summary."""
+
+    name: str = Field(min_length=1)
+    html_url: str | None = None
+    language: str | None = None
+    stars: int = Field(default=0, ge=0)
+    topics: list[str] = Field(default_factory=list)
+    description: str | None = None
+    readme_excerpt: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def strip_repo_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Repository name must not be blank.")
+        return cleaned
+
+    @field_validator("html_url", mode="before")
+    @classmethod
+    def validate_html_url(cls, value: Any) -> str | None:
+        return normalize_url(value) if isinstance(value, str) else None
+
+    @field_validator("topics", mode="before")
+    @classmethod
+    def normalize_topics(cls, value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+
+
 class SkillItem(BaseModel):
     """Normalized skill entry stored inside candidate_profiles.skills JSONB."""
 
@@ -69,6 +139,8 @@ class SkillItem(BaseModel):
     category: SkillCategory = "other"
     level: SkillLevel = "intermediate"
     verified_by: list[str] = Field(default_factory=list)
+    level_rationale: str | None = None
+    evidence_items: list[SkillEvidenceItem] = Field(default_factory=list)
 
     @field_validator("name")
     @classmethod
@@ -77,6 +149,19 @@ class SkillItem(BaseModel):
         if not cleaned:
             raise ValueError("Skill name must not be blank.")
         return cleaned
+
+    @field_validator("level_rationale", mode="before")
+    @classmethod
+    def normalize_level_rationale(cls, value: Any) -> str | None:
+        if not isinstance(value, str):
+            return None
+        cleaned = " ".join(value.split())
+        return cleaned or None
+
+    @field_validator("evidence_items", mode="before")
+    @classmethod
+    def coerce_evidence_items(cls, value: Any) -> Any:
+        return [] if value is None else value
 
 
 class ExperienceItem(BaseModel):
@@ -136,11 +221,17 @@ class EnrichmentSummary(BaseModel):
     github_total_stars: int = 0
     github_top_languages: list[str] = Field(default_factory=list)
     github_highlights: list[str] = Field(default_factory=list)
+    github_repos: list[GitHubRepoSummary] = Field(default_factory=list)
     portfolio_summary: str | None = None
     linkedin_verified: bool = False
     sources_fetched: list[str] = Field(default_factory=list)
     source_statuses: dict[str, str] = Field(default_factory=dict)
     fetch_warnings: list[str] = Field(default_factory=list)
+
+    @field_validator("github_repos", mode="before")
+    @classmethod
+    def coerce_github_repos(cls, value: Any) -> Any:
+        return [] if value is None else value
 
 
 class CandidateProfileExtracted(BaseModel):

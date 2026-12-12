@@ -1,9 +1,9 @@
-"""Parallel enrichment orchestrator and CV-vs-GitHub skill cross-verification."""
+"""Parallel enrichment orchestrator and CV-vs-GitHub/Portfolio skill cross-verification."""
 
 from __future__ import annotations
 
 import asyncio
-import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import httpx
@@ -13,69 +13,36 @@ from app.core.logging import get_logger
 from app.schemas.profile import (
     CandidateProfileExtracted,
     EnrichmentSummary,
-    SkillCategory,
+    ExperienceItem,
+    GitHubRepoSummary,
+    SkillEvidenceItem,
     SkillItem,
 )
 from app.services.enrichment.cache import TTLCache
 from app.services.enrichment.github_client import GitHubEnrichmentData, fetch_github_enrichment
 from app.services.enrichment.jina_client import JinaEnrichmentData, fetch_jina_portfolio
+from app.services.enrichment.skill_provenance import (
+    CANONICAL_SKILLS as _CANONICAL_SKILLS,
+)
+from app.services.enrichment.skill_provenance import (
+    CV_FALLBACK_SOURCE_LABEL,
+    PORTFOLIO_SOURCE_LABEL,
+    PROOF_EXCERPT_MAX_CHARS,
+    aliases_for_skill,
+    clean_markdown,
+    deduplicate_evidence_items,
+    ensure_specific_level_rationale,
+    extract_github_provenance,
+    extract_snippet,
+    find_term_match,
+    merge_skill_items,
+)
+from app.services.enrichment.skill_provenance import (
+    canonicalize_skill_key as _canonicalize_skill_key,
+)
+from app.services.explainability.evidence_inventory import normalize_text, truncate_text
 
 logger = get_logger(__name__)
-
-# Canonical skill table: normalized key -> (Display Name, SkillCategory)
-_CANONICAL_SKILLS: dict[str, tuple[str, SkillCategory]] = {
-    "python": ("Python", "language"),
-    "py": ("Python", "language"),
-    "kotlin": ("Kotlin", "language"),
-    "java": ("Java", "language"),
-    "javascript": ("JavaScript", "language"),
-    "js": ("JavaScript", "language"),
-    "typescript": ("TypeScript", "language"),
-    "ts": ("TypeScript", "language"),
-    "dart": ("Dart", "language"),
-    "go": ("Go", "language"),
-    "golang": ("Go", "language"),
-    "rust": ("Rust", "language"),
-    "c++": ("C++", "language"),
-    "cpp": ("C++", "language"),
-    "c#": ("C#", "language"),
-    "csharp": ("C#", "language"),
-    "swift": ("Swift", "language"),
-    "sql": ("SQL", "database"),
-    "fastapi": ("FastAPI", "framework"),
-    "django": ("Django", "framework"),
-    "flask": ("Flask", "framework"),
-    "spring boot": ("Spring Boot", "framework"),
-    "springboot": ("Spring Boot", "framework"),
-    "jetpack compose": ("Jetpack Compose", "framework"),
-    "compose": ("Jetpack Compose", "framework"),
-    "android": ("Android", "framework"),
-    "flutter": ("Flutter", "framework"),
-    "react": ("React", "framework"),
-    "reactjs": ("React", "framework"),
-    "next.js": ("Next.js", "framework"),
-    "nextjs": ("Next.js", "framework"),
-    "node.js": ("Node.js", "framework"),
-    "nodejs": ("Node.js", "framework"),
-    "postgresql": ("PostgreSQL", "database"),
-    "postgres": ("PostgreSQL", "database"),
-    "supabase": ("Supabase", "database"),
-    "mongodb": ("MongoDB", "database"),
-    "redis": ("Redis", "database"),
-    "docker": ("Docker", "cloud_devops"),
-    "kubernetes": ("Kubernetes", "cloud_devops"),
-    "k8s": ("Kubernetes", "cloud_devops"),
-    "terraform": ("Terraform", "cloud_devops"),
-    "github actions": ("GitHub Actions", "cloud_devops"),
-    "langchain": ("LangChain", "ai_ml"),
-    "langgraph": ("LangGraph", "ai_ml"),
-    "pytorch": ("PyTorch", "ai_ml"),
-    "tensorflow": ("TensorFlow", "ai_ml"),
-    "tf": ("TensorFlow", "ai_ml"),
-    "tailwind css": ("Tailwind CSS", "framework"),
-    "tailwindcss": ("Tailwind CSS", "framework"),
-    "git": ("Git", "tool"),
-}
 
 
 @dataclass(slots=True)
@@ -86,60 +53,96 @@ class EnrichedProfileResult:
     enrichment_summary: EnrichmentSummary
 
 
-def _canonicalize_skill_key(name: str) -> str:
-    """Normalize skill names and resolve common developer aliases."""
-    token = " ".join(name.strip().lower().replace("_", " ").replace("-", " ").split())
-    if token in _CANONICAL_SKILLS:
-        return _CANONICAL_SKILLS[token][0].lower()
-    compact = token.replace(" ", "")
-    if compact in _CANONICAL_SKILLS:
-        return _CANONICAL_SKILLS[compact][0].lower()
-    return token
+def compact_github_repos(repos: Sequence[GitHubRepoSummary]) -> list[GitHubRepoSummary]:
+    """Return copies with whitespace-collapsed, length-capped readme_excerpt."""
+    result: list[GitHubRepoSummary] = []
+    for repo in repos:
+        trimmed = truncate_text(clean_markdown(repo.readme_excerpt), 400) or None
+        result.append(repo.model_copy(update={"readme_excerpt": trimmed}))
+    return result
 
 
-def _extract_github_skill_evidence(
-    github_data: GitHubEnrichmentData,
-) -> tuple[set[str], list[tuple[str, SkillCategory]]]:
-    """Collect canonical skill keys verified via GitHub languages, topics, and READMEs."""
-    verified_keys: set[str] = set()
-    discovered: dict[str, tuple[str, SkillCategory]] = {}
+def extract_portfolio_provenance(
+    portfolio_data: JinaEnrichmentData | None, skills: Sequence[SkillItem]
+) -> dict[str, SkillEvidenceItem]:
+    """Match candidate skills against fetched portfolio Markdown content."""
+    if portfolio_data is None or portfolio_data.status != "success":
+        return {}
+    clean = clean_markdown(portfolio_data.markdown_content or portfolio_data.summary_excerpt)
+    if not clean:
+        return {}
+    ev: dict[str, SkillEvidenceItem] = {}
+    for skill in skills:
+        key = _canonicalize_skill_key(skill.name)
+        if key in ev:
+            continue
+        for alias in aliases_for_skill(skill.name):
+            if m := find_term_match(clean, alias):
+                snip = extract_snippet(clean, *m.span())
+                ev[key] = SkillEvidenceItem(
+                    source_type="portfolio", source_label=PORTFOLIO_SOURCE_LABEL,
+                    source_url=portfolio_data.url,
+                    proof_excerpt=truncate_text(
+                        f"Nhắc tới trên Portfolio: '{snip}'", PROOF_EXCERPT_MAX_CHARS
+                    ),
+                )
+                break
+    return ev
 
-    for lang in github_data.top_languages:
-        canonical = _canonicalize_skill_key(lang)
-        verified_keys.add(canonical)
-        display_name, category = _CANONICAL_SKILLS.get(canonical, (lang.strip(), "language"))
-        discovered.setdefault(canonical, (display_name, category))
 
-    for topic in github_data.topics:
-        canonical = _canonicalize_skill_key(topic)
-        verified_keys.add(canonical)
-        if canonical in _CANONICAL_SKILLS:
-            discovered.setdefault(canonical, _CANONICAL_SKILLS[canonical])
-
-    corpus = "\n".join([*github_data.highlights, *github_data.readme_excerpts]).lower()
-    if corpus:
-        for alias, (display_name, category) in _CANONICAL_SKILLS.items():
-            # Skip short ambiguous abbreviations (js/ts/py/tf/go) inside free-text README scan.
-            if len(alias) <= 2:
-                continue
-            pattern = rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])"
-            if re.search(pattern, corpus):
-                canonical = display_name.lower()
-                verified_keys.add(canonical)
-                discovered.setdefault(canonical, (display_name, category))
-
-    return verified_keys, list(discovered.values())
+def deduplicate_cv_skills(
+    skills: Sequence[SkillItem],
+    *,
+    verified_sources: Sequence[str],
+    experiences: Sequence[ExperienceItem] = (),
+) -> list[SkillItem]:
+    """Merge duplicate CV skills, attach experience/fallback evidence & rationale."""
+    merged = merge_skill_items(skills, fixed_sources=verified_sources)
+    for item in merged.values():
+        if not item.evidence_items:
+            key, aliases = _canonicalize_skill_key(item.name), aliases_for_skill(item.name)
+            exp_ev: list[SkillEvidenceItem] = []
+            for exp in experiences:
+                desc = normalize_text(exp.description)
+                hit = any(_canonicalize_skill_key(t) == key for t in exp.technologies) or (
+                    bool(desc) and any(find_term_match(desc, a) for a in aliases)
+                )
+                if hit:
+                    org = f" @ {exp.organization}" if exp.organization else ""
+                    txt = desc or f"Công nghệ: {', '.join(exp.technologies)}"
+                    exp_ev.append(SkillEvidenceItem(
+                        source_type="cv", source_label=f"CV: {exp.title}{org}",
+                        proof_excerpt=truncate_text(txt, PROOF_EXCERPT_MAX_CHARS),
+                    ))
+            item.evidence_items = deduplicate_evidence_items(exp_ev) or [
+                SkillEvidenceItem(
+                    source_type="cv", source_label=CV_FALLBACK_SOURCE_LABEL,
+                    proof_excerpt=f"Kỹ năng {item.name} được liệt kê trong CV (mức {item.level}).",
+                )
+            ]
+        item.level_rationale = ensure_specific_level_rationale(item, item.evidence_items)
+    return list(merged.values())
 
 
 def cross_verify_skills(
     skills: list[SkillItem],
     github_data: GitHubEnrichmentData,
+    portfolio_data: JinaEnrichmentData | None = None,
 ) -> list[SkillItem]:
-    """Cross-verify CV skills against GitHub evidence and append newly discovered skills."""
-    if github_data.status != "success":
+    """Cross-verify CV skills against GitHub & Portfolio evidence and attach provenance."""
+    gh_ok = github_data.status == "success"
+    pf_ok = portfolio_data is not None and portfolio_data.status == "success"
+    if not gh_ok and not pf_ok:
         return [skill.model_copy(deep=True) for skill in skills]
 
-    verified_keys, discovered_skills = _extract_github_skill_evidence(github_data)
+    gh_evidence_map, discovered_skills = (
+        extract_github_provenance(github_data, extra_skill_names=[s.name for s in skills])
+        if gh_ok
+        else ({}, [])
+    )
+    pf_evidence_map = extract_portfolio_provenance(portfolio_data, skills) if pf_ok else {}
+    known_terms = frozenset(_CANONICAL_SKILLS.keys()) | frozenset(s.name.lower() for s in skills)
+
     updated_skills: list[SkillItem] = []
     existing_keys: set[str] = set()
 
@@ -147,14 +150,28 @@ def cross_verify_skills(
         canonical = _canonicalize_skill_key(skill.name)
         existing_keys.add(canonical)
         verified_by = list(skill.verified_by)
-        if canonical in verified_keys and VerificationSource.GITHUB.value not in verified_by:
-            verified_by.append(VerificationSource.GITHUB.value)
+        evidence_list = list(skill.evidence_items)
+
+        if canonical in gh_evidence_map:
+            if VerificationSource.GITHUB.value not in verified_by:
+                verified_by.append(VerificationSource.GITHUB.value)
+            evidence_list.extend(gh_evidence_map[canonical])
+
+        if canonical in pf_evidence_map:
+            if VerificationSource.PORTFOLIO.value not in verified_by:
+                verified_by.append(VerificationSource.PORTFOLIO.value)
+            evidence_list.append(pf_evidence_map[canonical])
+
+        deduped_evidence = deduplicate_evidence_items(evidence_list)
+        rationale = ensure_specific_level_rationale(skill, deduped_evidence, known_terms)
         updated_skills.append(
             SkillItem(
                 name=skill.name,
                 category=skill.category,
                 level=skill.level,
                 verified_by=verified_by,
+                level_rationale=rationale,
+                evidence_items=deduped_evidence,
             )
         )
 
@@ -163,14 +180,16 @@ def cross_verify_skills(
         if canonical in existing_keys:
             continue
         existing_keys.add(canonical)
-        updated_skills.append(
-            SkillItem(
-                name=display_name,
-                category=category,
-                level="intermediate",
-                verified_by=[VerificationSource.GITHUB.value],
-            )
+        gh_items = deduplicate_evidence_items(gh_evidence_map.get(canonical, []))
+        seed_skill = SkillItem(
+            name=display_name,
+            category=category,
+            level="intermediate",
+            verified_by=[VerificationSource.GITHUB.value],
+            evidence_items=gh_items,
         )
+        rationale = ensure_specific_level_rationale(seed_skill, gh_items, known_terms)
+        updated_skills.append(seed_skill.model_copy(update={"level_rationale": rationale}))
 
     return updated_skills
 
@@ -236,7 +255,7 @@ async def enrich_profile(
     else:
         portfolio_data = portfolio_raw  # type: ignore[assignment]
 
-    verified_skills = cross_verify_skills(profile.skills, github_data)
+    verified_skills = cross_verify_skills(profile.skills, github_data, portfolio_data)
     enriched_profile = profile.model_copy(update={"skills": verified_skills})
 
     source_statuses = {
@@ -263,6 +282,7 @@ async def enrich_profile(
         github_total_stars=github_data.total_stars,
         github_top_languages=github_data.top_languages,
         github_highlights=github_data.highlights,
+        github_repos=compact_github_repos(github_data.repos),
         portfolio_summary=portfolio_data.summary_excerpt,
         linkedin_verified=has_linkedin_pdf,
         sources_fetched=sources_fetched,
