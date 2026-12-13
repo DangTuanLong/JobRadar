@@ -10,6 +10,10 @@ from google.genai import types
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ValidationError
 
+from app.agents.interview.citation_verifier import (
+    verify_final_for_state,
+    verify_turn_for_state,
+)
 from app.agents.interview.plan_store import normalize_planned_questions
 from app.agents.interview.state import (
     FALLBACK_TOPICS,
@@ -186,7 +190,7 @@ async def evaluate_turn_node(
         _get_gemini_from_config(config),
     )
     return {
-        "turn_feedback": out.turn_feedback.model_dump(mode="json"),
+        "turn_feedback": verify_turn_for_state(out.turn_feedback, state, current_skill),
         "next_target_skill": next_skill,
         "follow_up_angle": out.follow_up_angle.strip(),
         "is_final_turn": False,
@@ -235,12 +239,15 @@ async def evaluate_final_rubric_node(
         LLMFinalEvaluationOutput,
         _get_gemini_from_config(config),
     )
+    verified_tf, verified_summary = verify_final_for_state(
+        out, state, current_skill=current_skill, total_turns=total_turns
+    )
     return {
-        "turn_feedback": out.turn_feedback.model_dump(mode="json"),
+        "turn_feedback": verified_tf,
         "closing_message": out.closing_message.strip(),
         "overall_score": compute_weighted_interview_score(out.rubric_breakdown),
         "rubric_breakdown": out.rubric_breakdown.model_dump(mode="json"),
-        "summary_feedback": out.summary_feedback.model_dump(mode="json"),
+        "summary_feedback": verified_summary,
         "is_final_turn": True,
         "session_status": "COMPLETED",
     }

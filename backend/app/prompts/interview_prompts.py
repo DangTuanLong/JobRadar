@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-INTERVIEW_PROMPT_VERSION = "v1.1.0"
+INTERVIEW_PROMPT_VERSION = "v1.2.0"
 
 INTERVIEWER_SYSTEM_INSTRUCTION = """Bạn là Tech Lead / Engineering Manager dày dặn kinh nghiệm đang
 trực tiếp phỏng vấn ứng viên ngành CNTT bằng tiếng Việt tự nhiên, chuyên nghiệp, cởi mở nhưng sâu
@@ -56,6 +56,14 @@ def _summarize_profile_context(profile: Mapping[str, Any]) -> str:
             gh_lines.append(f"GitHub Top Languages: {langs}")
         for hl in (enrichment.get("github_highlights") or [])[:4]:
             gh_lines.append(f"- {str(hl).strip()[:240]}")
+        if not enrichment.get("github_highlights"):
+            for repo in (enrichment.get("github_repos") or [])[:4]:
+                if isinstance(repo, Mapping) and repo.get("name"):
+                    r_name = str(repo.get("name")).strip()
+                    r_lang = str(repo.get("language") or "N/A").strip()
+                    r_stars = int(repo.get("stars") or 0)
+                    r_desc = " ".join(str(repo.get("description") or "").split())[:160]
+                    gh_lines.append(f"- Repo {r_name} ({r_lang}, {r_stars}★): {r_desc}")
 
     exp_block = "\n".join(exp_lines) if exp_lines else "- Chưa có mô tả chi tiết"
     sections = [
@@ -177,8 +185,17 @@ def build_turn_evaluation_prompt(
         f"Câu trả lời vừa gửi của ứng viên cho Lượt {current_turn}/{total_turns} "
         f"(chủ đề '{current_skill}'):\n\"{answer_text.strip()}\"\n\n"
         "Nhiệm vụ:\n"
-        "1. Đánh giá câu trả lời vừa rồi vào `turn_feedback` (`score_hint`: good/partial/weak và "
-        "`key_takeaway` 1-2 câu tiếng Việt cụ thể, mang tính xây dựng).\n"
+        "1. Đánh giá câu trả lời vừa rồi vào `turn_feedback` (CẤM nhận xét chung chung sáo rỗng "
+        "như 'Trả lời khá tốt', 'Nắm kiến thức ổn'):\n"
+        "   - `score_hint`: good / partial / weak.\n"
+        "   - `key_takeaway`: 1-2 câu tiếng Việt chỉ rõ nhận định kỹ thuật trọng tâm.\n"
+        "   - `demonstrated_proof`: ý kỹ thuật/cơ chế cụ thể ứng viên vừa trình bày đúng (hoặc "
+        "ghi rõ chưa nêu được cơ chế kỹ thuật cốt lõi nếu trả lời yếu).\n"
+        "   - `missing_mechanics`: cơ chế nội tại, quyết định thiết kế hoặc edge case cụ thể còn "
+        "thiếu/chưa chính xác (để null nếu câu trả lời đã đầy đủ chiều sâu).\n"
+        "   - `reference_anchor`: căn cứ đối chiếu cụ thể gắn với yêu cầu JD hoặc repo GitHub/dự "
+        "án thật trong hồ sơ (ví dụ 'GitHub: JobRadar - luồng StateFlow' hoặc 'JD: Yêu cầu bắt "
+        f"buộc - {current_skill}').\n"
         f"{step2}"
     )
 
@@ -246,11 +263,23 @@ def build_final_evaluation_prompt(
         f"=== HỒ SƠ ỨNG VIÊN ===\n{_summarize_profile_context(profile)}\n\n"
         f"=== TOÀN BỘ LỊCH SỬ PHỎNG VẤN ===\n{_format_turns_transcript(turns_history)}\n"
         f"[Lượt {total_turns} - Ứng viên ({current_skill})]: {answer_text.strip()}\n\n"
-        "Phiên phỏng vấn đã kết thúc ở câu cuối cùng. Hãy xuất kết quả đánh giá tiếng Việt gồm:\n"
-        "1. `turn_feedback`: nhận xét cho câu trả lời cuối cùng.\n"
+        "Phiên phỏng vấn đã kết thúc ở câu cuối cùng. Hãy xuất kết quả đánh giá tiếng Việt (TUYỆT "
+        "ĐỐI CẤM nhận xét sáo rỗng kiểu 'Giao tiếp khá tốt', 'Nắm kiến thức ổn', 'Có tiềm năng'; "
+        f"mọi nhận định phải trích dẫn đúng số lượt có thật trong 1..{total_turns} và chi tiết kỹ "
+        "thuật ứng viên đã nói):\n"
+        "1. `turn_feedback`: đánh giá câu cuối đầy đủ `score_hint`, `key_takeaway`, "
+        "`demonstrated_proof`, `missing_mechanics`, `reference_anchor`.\n"
         "2. `closing_message`: lời cảm ơn và tổng kết ngắn gọn của Tech Lead.\n"
-        "3. `rubric_breakdown`: chấm điểm công tâm (0-100) cho 3 trụ cột `fundamentals` (kiến "
-        "thức nền tảng), `project_depth` (thực chiến dự án) và `communication` (giao tiếp).\n"
-        "4. `summary_feedback`: 2-4 `strengths`, 2-4 `improvements` cụ thể và 2-4 "
-        "`recommended_topics` sát với vị trí ứng tuyển để ứng viên ôn tập."
+        "3. `rubric_breakdown`: chấm điểm (0-100) cho `fundamentals`, `project_depth`, "
+        "`communication`.\n"
+        "4. `summary_feedback`:\n"
+        "   - `pillar_rationales`: giải thích cụ thể cả 3 trụ cột (`fundamentals`, "
+        "`project_depth`, `communication`) với `score` khớp `rubric_breakdown`, `rationale` chỉ "
+        f"rõ tốt/thiếu ở cơ chế nào kèm `[Lượt #X]`, `cited_turns` (chỉ số trong 1..{total_turns}) "
+        "và `turn_quotes` tóm tắt sát ý câu trả lời thực tế của ứng viên ở các lượt đó.\n"
+        "   - `cited_strengths` (2-4 mục) & `cited_improvements` (2-4 mục): mỗi mục gồm `claim` "
+        f"cụ thể, `cited_turns` (trong 1..{total_turns}), `evidence` (ý ứng viên đã trả lời ở "
+        "lượt đó) và `target_context` (yêu cầu JD hoặc thiết kế dự án/repo mục tiêu).\n"
+        "   - `strengths` & `improvements`: bản chuỗi tóm tắt có chèn `[Lượt #X]` ở đầu câu để "
+        "tương thích ngược, cùng 2-4 `recommended_topics` sát vị trí ứng tuyển."
     )

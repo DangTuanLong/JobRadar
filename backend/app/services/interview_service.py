@@ -19,7 +19,10 @@ from app.db.repositories.profile_repository import ProfileRepository
 from app.schemas.interview import (
     CreateInterviewSessionRequest,
     InterviewSessionResponse,
+    RubricBreakdown,
     SubmitInterviewTurnRequest,
+    SummaryFeedback,
+    TurnFeedback,
 )
 
 logger = get_logger(__name__)
@@ -43,9 +46,32 @@ RATE_LIMIT_STREAM_ERROR_MESSAGE_VI = (
 )
 
 
+def _normalize_sse_payload(event_type: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    """Ensure turn_complete and evaluation frames serialize full Phase 7.4 DTO structures."""
+    normalized = dict(data)
+    if event_type == "turn_complete" and normalized.get("turn_feedback") is not None:
+        normalized["turn_feedback"] = TurnFeedback.model_validate(
+            normalized["turn_feedback"]
+        ).model_dump(mode="json")
+    elif event_type == "evaluation":
+        if normalized.get("rubric_breakdown") is not None:
+            normalized["rubric_breakdown"] = RubricBreakdown.model_validate(
+                normalized["rubric_breakdown"]
+            ).model_dump(mode="json")
+        if normalized.get("summary_feedback") is not None:
+            normalized["summary_feedback"] = SummaryFeedback.model_validate(
+                normalized["summary_feedback"]
+            ).model_dump(mode="json")
+    return normalized
+
+
 def format_sse_event(event_type: str, data: Mapping[str, Any]) -> str:
     """Serialize one SSE frame with single-line UTF-8 JSON to protect frame integrity."""
-    payload = json.dumps(dict(data), ensure_ascii=False, separators=(",", ":"))
+    payload = json.dumps(
+        _normalize_sse_payload(event_type, data),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     return f"event: {event_type}\ndata: {payload}\n\n"
 
 
