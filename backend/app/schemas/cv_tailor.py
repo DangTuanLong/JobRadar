@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
 BulletSection = Literal["experience", "project", "summary"]
 EvidenceSource = Literal["cv", "github_repo"]
+JdSourceType = Literal["jd_required", "jd_nice_to_have", "jd_description", "company_tech_stack"]
 TailorLanguage = Literal["auto", "vi", "en"]
 
 MIN_EVIDENCE_EXCERPT_CHARS = 15
 MAX_REWRITTEN_BULLETS = 4
 MAX_PROJECT_RECOMMENDATIONS = 3
+
+
+def _collapse_str(value: Any) -> str:
+    return " ".join(value.split()) if isinstance(value, str) else ""
 
 
 class TailorCvRequest(BaseModel):
@@ -34,6 +39,9 @@ class LLMBulletRewriteItem(BaseModel):
     evidence_source: EvidenceSource
     evidence_ref: str = Field(min_length=1)
     evidence_excerpt: str = Field(min_length=1)
+    jd_source_type: JdSourceType = "jd_required"
+    jd_requirement_target: str = ""
+    improvement_rationale: str = ""
 
 
 class ProjectUpgradeSuggestion(BaseModel):
@@ -44,6 +52,12 @@ class ProjectUpgradeSuggestion(BaseModel):
     description: str = Field(min_length=1)
     reference_repo: str | None = None
     estimated_effort: str | None = None
+    company_gap_rationale: str = ""
+
+    @field_validator("company_gap_rationale", mode="before")
+    @classmethod
+    def clean_gap_rationale(cls, value: Any) -> str:
+        return _collapse_str(value)
 
 
 class LLMTailorCvOutput(BaseModel):
@@ -63,6 +77,9 @@ class GroundedBulletRewrite(BaseModel):
     evidence_source: EvidenceSource
     evidence_ref: str = Field(min_length=1)
     evidence_excerpt: str = Field(min_length=MIN_EVIDENCE_EXCERPT_CHARS)
+    jd_source_type: JdSourceType = "jd_required"
+    jd_requirement_target: str = ""
+    improvement_rationale: str = ""
     grounding_verified: bool
 
     @field_validator("original_text", "rewritten_text", "evidence_ref", "evidence_excerpt")
@@ -72,6 +89,11 @@ class GroundedBulletRewrite(BaseModel):
         if not cleaned:
             raise ValueError("Text field must not be blank.")
         return cleaned
+
+    @field_validator("jd_requirement_target", "improvement_rationale", mode="before")
+    @classmethod
+    def clean_optional_explainability_text(cls, value: Any) -> str:
+        return _collapse_str(value)
 
 
 class TailorCvResponseData(BaseModel):

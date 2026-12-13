@@ -158,8 +158,8 @@ async def test_full_hybrid_flow_limits_tavily_to_top_4_and_sorts_desc(
         )
         saved = await svc.run_for_job("j1", "p1", "u1", profile_data=_profile())
 
-    # 4 initial vector Top-4 queries + 1 backfill query for comp-5 (which jumped into Top 5).
-    assert len(queries) == MATCH_TAVILY_TOP_COMPANIES + 1 and gemini._fn.await_count == 1
+    # Top-5 retrieved companies (including comp-5) are researched upfront before evaluation.
+    assert len(queries) == MATCH_TAVILY_TOP_COMPANIES and gemini._fn.await_count == 1
     assert [r["job_posting_id"] for r in saved] == [
         "jp-2",
         "jp-5",

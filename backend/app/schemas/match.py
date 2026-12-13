@@ -11,6 +11,30 @@ from app.core.constants import (
     MATCH_WEIGHT_PROJECTS,
     MATCH_WEIGHT_SKILLS,
 )
+from app.schemas.match_explainability import (
+    KeyClaimItem,
+    LLMSkillAssessmentItem,
+    MatchExplanationDetails,
+    PillarExplanation,
+    PillarExplanations,
+    SkillAssessmentItem,
+)
+
+__all__ = [
+    "KeyClaimItem",
+    "LLMMatchBatchResponse",
+    "LLMMatchEvaluationItem",
+    "LLMSkillAssessmentItem",
+    "MatchExplanationDetails",
+    "MatchResultCreate",
+    "MatchResultResponse",
+    "PillarExplanation",
+    "PillarExplanations",
+    "ScoreBreakdown",
+    "SkillAssessmentItem",
+    "WebEvidenceItem",
+    "compute_weighted_match_score",
+]
 
 
 class ScoreBreakdown(BaseModel):
@@ -39,6 +63,9 @@ class LLMMatchEvaluationItem(BaseModel):
     matched_skills: list[str] = Field(default_factory=list)
     missing_skills: list[str] = Field(default_factory=list)
     reasoning: str = Field(min_length=1)
+    pillar_explanations: PillarExplanations = Field(default_factory=PillarExplanations)
+    skill_assessments: list[LLMSkillAssessmentItem] = Field(default_factory=list)
+    key_claims: list[KeyClaimItem] = Field(default_factory=list)
 
 
 class LLMMatchBatchResponse(BaseModel):
@@ -60,6 +87,7 @@ class MatchResultCreate(BaseModel):
     missing_skills: list[str] = Field(default_factory=list)
     reasoning: str
     web_evidence: list[WebEvidenceItem] = Field(default_factory=list)
+    explanation_details: MatchExplanationDetails = Field(default_factory=MatchExplanationDetails)
 
 
 class MatchResultResponse(BaseModel):
@@ -76,6 +104,7 @@ class MatchResultResponse(BaseModel):
     missing_skills: list[str] = Field(default_factory=list)
     reasoning: str | None = None
     web_evidence: list[WebEvidenceItem] = Field(default_factory=list)
+    explanation_details: MatchExplanationDetails = Field(default_factory=MatchExplanationDetails)
     company_name: str | None = None
     company_website: str | None = None
     company_location: str | None = None
@@ -92,6 +121,13 @@ class MatchResultResponse(BaseModel):
     @classmethod
     def coerce_web_evidence_list(cls, value: Any) -> list[Any]:
         return value if isinstance(value, list) else []
+
+    @field_validator("explanation_details", mode="before")
+    @classmethod
+    def coerce_explanation_details(cls, value: Any) -> Any:
+        if isinstance(value, (MatchExplanationDetails, dict)):
+            return value
+        return {}
 
     @model_validator(mode="after")
     def populate_joined_summary_fields(self) -> MatchResultResponse:

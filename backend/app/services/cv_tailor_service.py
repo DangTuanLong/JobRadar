@@ -1,9 +1,8 @@
-"""Service and deterministic anti-hallucination verifier for Grounded CV Tailoring."""
+"""Service orchestrating ownership checks, caching, Gemini call, and 2-way grounding."""
 
 from __future__ import annotations
 
-import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, NoReturn
 from uuid import UUID
 
@@ -21,19 +20,19 @@ from app.prompts.cv_tailor_prompt import (
     build_candidate_corpora,
     build_cv_tailor_user_prompt,
     compute_unverified_missing_skills,
-    contains_skill_term,
-    normalize_whitespace_lower,
     resolve_tailor_language,
 )
 from app.schemas.cv_tailor import (
-    MAX_PROJECT_RECOMMENDATIONS,
-    MAX_REWRITTEN_BULLETS,
-    MIN_EVIDENCE_EXCERPT_CHARS,
-    GroundedBulletRewrite,
-    LLMBulletRewriteItem,
     LLMTailorCvOutput,
     TailorCvRequest,
     TailorCvResponseData,
+)
+from app.services.cv_tailor_grounding import (
+    CORE_TOKEN_OVERLAP_THRESHOLD,
+    MIN_OVERLAP_TOKENS,
+    is_excerpt_grounded,
+    verify_grounding,
+    verify_project_recommendations,
 )
 from app.services.enrichment.cache import TTLCache
 from app.services.gemini_client import (
@@ -46,14 +45,22 @@ logger = get_logger(__name__)
 
 CV_TAILOR_CACHE_MAXSIZE = 128
 CV_TAILOR_CACHE_TTL_SECONDS = 1800.0
-CORE_TOKEN_OVERLAP_THRESHOLD = 0.80
-MIN_OVERLAP_TOKENS = 3
 MATCH_NOT_FOUND_MESSAGE = "Match result not found."
 
-_CORE_TOKEN_RE = re.compile(r"[\w.+#-]+", flags=re.UNICODE)
-_QUOTE_STRIP_CHARS = " \t\r\n\"'«»“”‘’…"
-
 cv_tailor_cache = TTLCache(maxsize=CV_TAILOR_CACHE_MAXSIZE, ttl_seconds=CV_TAILOR_CACHE_TTL_SECONDS)
+
+__all__ = [
+    "CORE_TOKEN_OVERLAP_THRESHOLD",
+    "CV_TAILOR_CACHE_MAXSIZE",
+    "CV_TAILOR_CACHE_TTL_SECONDS",
+    "CvTailorService",
+    "MIN_OVERLAP_TOKENS",
+    "cv_tailor_cache",
+    "is_excerpt_grounded",
+    "make_cv_tailor_cache_key",
+    "verify_grounding",
+    "verify_project_recommendations",
+]
 
 
 def _raise_not_found(cause: Exception | None = None) -> NoReturn:
@@ -68,99 +75,7 @@ def make_cv_tailor_cache_key(
 ) -> str:
     """Build deterministic cache key scoped to (match_id, profile.updated_at, language)."""
     updated = (profile_updated_at or "none").strip()
-    return f"cv_tailor:{match_id.strip().lower()}:{updated}:{language.strip().lower()}"
-
-
-def _extract_core_tokens(text: str) -> list[str]:
-    return [t for r in _CORE_TOKEN_RE.findall(text.lower()) if len(t := r.strip(".-_")) >= 2]
-
-
-def is_excerpt_grounded(excerpt: str, corpus_norm: str) -> bool:
-    """Verify excerpt (>=15 chars) via normalized substring or >=80% core token overlap."""
-    clean_excerpt = excerpt.strip(_QUOTE_STRIP_CHARS)
-    if len(clean_excerpt) < MIN_EVIDENCE_EXCERPT_CHARS or not corpus_norm:
-        return False
-    if normalize_whitespace_lower(clean_excerpt) in corpus_norm:
-        return True
-    excerpt_tokens = _extract_core_tokens(clean_excerpt)
-    if len(excerpt_tokens) < MIN_OVERLAP_TOKENS:
-        return False
-    corpus_set = set(_extract_core_tokens(corpus_norm))
-    return (sum(t in corpus_set for t in excerpt_tokens) / len(excerpt_tokens)) >= (
-        CORE_TOKEN_OVERLAP_THRESHOLD
-    )
-
-
-def _clean_keywords(keywords: Sequence[str], unverified_lower: set[str]) -> list[str]:
-    cleaned, seen = [], set()
-    for kw in keywords:
-        text = kw.strip()
-        if text and text.lower() not in seen and text.lower() not in unverified_lower:
-            seen.add(text.lower())
-            cleaned.append(text)
-    return cleaned
-
-
-def verify_grounding(
-    raw_bullets: Sequence[LLMBulletRewriteItem],
-    *,
-    profile: Mapping[str, Any],
-    missing_skills: Sequence[str],
-    match_id: str = "",
-) -> list[GroundedBulletRewrite]:
-    """Deterministically filter out fabricated excerpts or injected unverified skills."""
-    _, gh_norm, full_norm = build_candidate_corpora(profile)
-    unverified = compute_unverified_missing_skills(missing_skills, full_norm)
-    unverified_lower = {s.lower() for s in unverified}
-
-    verified_bullets: list[GroundedBulletRewrite] = []
-    for item in raw_bullets:
-        rewritten_norm = normalize_whitespace_lower(item.rewritten_text)
-        kw_norm = normalize_whitespace_lower(" ".join(item.highlighted_keywords))
-        injected = next(
-            (
-                sk
-                for sk in unverified
-                if contains_skill_term(rewritten_norm, sk) or contains_skill_term(kw_norm, sk)
-            ),
-            None,
-        )
-        if injected is not None:
-            logger.warning(
-                "Dropped hallucinated CV bullet for match_id=%s: injected unverified skill='%s'.",
-                match_id,
-                injected,
-            )
-            continue
-
-        clean_excerpt = item.evidence_excerpt.strip(_QUOTE_STRIP_CHARS)
-        if not is_excerpt_grounded(clean_excerpt, full_norm):
-            logger.warning(
-                "Dropped ungrounded CV bullet for match_id=%s: unverifiable evidence_excerpt.",
-                match_id,
-            )
-            continue
-
-        source = (
-            "cv"
-            if item.evidence_source == "github_repo" and not gh_norm
-            else item.evidence_source
-        )
-        verified_bullets.append(
-            GroundedBulletRewrite(
-                section=item.section,
-                original_text=item.original_text.strip(),
-                rewritten_text=item.rewritten_text.strip(),
-                highlighted_keywords=_clean_keywords(item.highlighted_keywords, unverified_lower),
-                evidence_source=source,
-                evidence_ref=item.evidence_ref.strip(),
-                evidence_excerpt=clean_excerpt,
-                grounding_verified=True,
-            )
-        )
-        if len(verified_bullets) >= MAX_REWRITTEN_BULLETS:
-            break
-    return verified_bullets
+    return f"cv_tailor:v1.2:{match_id.strip().lower()}:{updated}:{language.strip().lower()}"
 
 
 def _parse_tailor_output(response: object) -> LLMTailorCvOutput:
@@ -224,20 +139,36 @@ class CvTailorService:
         )
         company_name = str(company.get("name") or match_row.get("company_name") or "Unknown")
         job_title = str(posting.get("title") or match_row.get("job_title") or "Target Role")
+        job_level = str(posting.get("level") or "")
+        req_skills = [str(s) for s in (posting.get("required_skills") or [])]
+        nice_skills = [str(s) for s in (posting.get("nice_to_have_skills") or [])]
+        comp_stack = [str(s) for s in (company.get("tech_stack") or [])]
+        jd_desc = str(posting.get("description") or "")
         missing_skills = [str(s) for s in (match_row.get("missing_skills") or [])]
+        job_context: dict[str, Any] = {
+            "company_name": company_name,
+            "job_title": job_title,
+            "job_level": job_level,
+            "required_skills": req_skills,
+            "nice_to_have_skills": nice_skills,
+            "company_tech_stack": comp_stack,
+            "job_description": jd_desc,
+        }
+
         _, _, full_norm = build_candidate_corpora(profile)
         prompt = build_cv_tailor_user_prompt(
             profile=profile,
             company_name=company_name,
             job_title=job_title,
-            job_level=str(posting.get("level") or ""),
-            required_skills=[str(s) for s in (posting.get("required_skills") or [])],
-            nice_to_have_skills=[str(s) for s in (posting.get("nice_to_have_skills") or [])],
-            job_description=str(posting.get("description") or ""),
+            job_level=job_level,
+            required_skills=req_skills,
+            nice_to_have_skills=nice_skills,
+            job_description=jd_desc,
             matched_skills=[str(s) for s in (match_row.get("matched_skills") or [])],
             missing_skills=missing_skills,
             unverified_missing_skills=compute_unverified_missing_skills(missing_skills, full_norm),
             focus_skills=req.focus_skills,
+            company_tech_stack=comp_stack,
             language=bullet_lang,
         )
         client = self._gemini_client or get_gemini_client()
@@ -276,15 +207,19 @@ class CvTailorService:
             profile=profile,
             missing_skills=missing_skills,
             match_id=canonical_id,
+            job_context=job_context,
+        )
+        verified_projects = verify_project_recommendations(
+            llm_out.project_recommendations,
+            job_context=job_context,
+            missing_skills=missing_skills,
         )
         result = TailorCvResponseData(
             match_id=parsed_uuid,
             company_name=company_name,
             job_title=job_title,
             rewritten_bullets=verified,
-            project_recommendations=list(llm_out.project_recommendations)[
-                :MAX_PROJECT_RECOMMENDATIONS
-            ],
+            project_recommendations=verified_projects,
         )
         self._cache.set(cache_key, result.model_dump(mode="json"))
         return result

@@ -8,12 +8,14 @@ from google.genai import types
 from langchain_core.runnables import RunnableConfig
 from pydantic import ValidationError
 
+from app.agents.explainability_helpers import build_verified_explanation_details
 from app.agents.research_helpers import (
     backfill_top_web_evidence,
     fetch_company_evidence_batch,
 )
 from app.agents.retrieval_helpers import (
     candidate_rank_key,
+    clean_skill_list,
     deduplicate_by_company,
     invoke_job_search,
 )
@@ -52,17 +54,6 @@ logger = get_logger(__name__)
 def _get_configurable(config: RunnableConfig | None) -> dict[str, Any]:
     configurable = config.get("configurable") if config else None
     return configurable if isinstance(configurable, dict) else {}
-
-
-def _clean_skill_list(skills: list[str]) -> list[str]:
-    cleaned: list[str] = []
-    seen: set[str] = set()
-    for skill in skills:
-        text = skill.strip()
-        if text and text.lower() not in seen:
-            seen.add(text.lower())
-            cleaned.append(text)
-    return cleaned
 
 
 def _parse_batch_response(response: object) -> LLMMatchBatchResponse:
@@ -153,7 +144,7 @@ async def research_companies_node(
     state: MatchingAgentState,
     config: RunnableConfig,
 ) -> dict[str, Any]:
-    """Concurrently fetch recent web evidence via Tavily for the Top 4 retrieved companies."""
+    """Concurrently fetch recent web evidence via Tavily for the Top 5 retrieved companies."""
     top_candidates = (state.get("retrieved_candidates") or [])[:MATCH_TAVILY_TOP_COMPANIES]
     cfg = _get_configurable(config)
     http_client: httpx.AsyncClient | None = cfg.get("tavily_http_client")
@@ -233,6 +224,17 @@ async def evaluate_and_score_node(
         if jp_id in seen_posting_ids:
             continue
         seen_posting_ids.add(jp_id)
+        cleaned_matched = clean_skill_list(item.matched_skills)
+        cleaned_missing = clean_skill_list(item.missing_skills)
+        comp_web = web_research.get(comp_id, [])
+        explanation_details, verified_reasoning = build_verified_explanation_details(
+            item,
+            profile=profile,
+            job=retrieved,
+            web_snippets=comp_web,
+            matched_skills=cleaned_matched,
+            missing_skills=cleaned_missing,
+        )
         record = MatchResultCreate(
             job_id=job_id,
             profile_id=profile_id,
@@ -240,12 +242,11 @@ async def evaluate_and_score_node(
             job_posting_id=jp_id,
             match_score=compute_weighted_match_score(item.score_breakdown),
             score_breakdown=item.score_breakdown,
-            matched_skills=_clean_skill_list(item.matched_skills),
-            missing_skills=_clean_skill_list(item.missing_skills),
-            reasoning=item.reasoning.strip(),
-            web_evidence=[
-                WebEvidenceItem.model_validate(e) for e in web_research.get(comp_id, [])
-            ],
+            matched_skills=cleaned_matched,
+            missing_skills=cleaned_missing,
+            reasoning=verified_reasoning,
+            web_evidence=[WebEvidenceItem.model_validate(e) for e in comp_web],
+            explanation_details=explanation_details,
         )
         evaluated_matches.append(record.model_dump(mode="json"))
 

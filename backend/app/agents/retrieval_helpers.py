@@ -8,6 +8,18 @@ from typing import Any
 from app.core.constants import MATCH_MAX_CANDIDATES_FOR_LLM
 
 
+def clean_skill_list(skills: list[str]) -> list[str]:
+    """Strip whitespace and deduplicate skill names case-insensitively while preserving order."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for skill in skills:
+        text = skill.strip()
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            cleaned.append(text)
+    return cleaned
+
+
 def candidate_rank_key(item: dict[str, Any]) -> tuple[float, float]:
     """Rank candidates by RRF score when available, falling back to cosine similarity."""
     sim = float(item.get("similarity") or 0.0)

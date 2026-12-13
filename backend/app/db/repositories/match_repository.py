@@ -152,6 +152,11 @@ class MatchRepository:
                 "web_evidence": (
                     item["web_evidence"] if item.get("web_evidence") is not None else {}
                 ),
+                "explanation_details": (
+                    item["explanation_details"]
+                    if isinstance(item.get("explanation_details"), dict)
+                    else {}
+                ),
             }
             rows.append(row)
 
