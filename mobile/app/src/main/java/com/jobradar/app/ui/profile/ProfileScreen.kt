@@ -31,9 +31,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
@@ -52,6 +55,7 @@ import com.jobradar.app.domain.model.ExternalLinks
 import com.jobradar.app.domain.model.SkillCategory
 import com.jobradar.app.domain.model.SkillItem
 import com.jobradar.app.domain.model.SkillLevel
+import com.jobradar.app.domain.model.isSafeWebUrl
 import com.jobradar.app.ui.theme.JobRadarTheme
 import kotlinx.coroutines.launch
 import java.util.logging.Level
@@ -76,6 +80,7 @@ fun ProfileScreen(
     val uriHandler = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
     val latestOnNavigateToSuggestions by rememberUpdatedState(onNavigateToSuggestions)
+    var inspectedSkillName by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(latestCompletedJobId) {
         viewModel.syncWithCompletedJob(latestCompletedJobId)
@@ -102,14 +107,19 @@ fun ProfileScreen(
     }
 
     val openExternalUrl: (String) -> Unit = { url ->
-        try {
-            uriHandler.openUri(url)
-        } catch (e: IllegalArgumentException) {
-            logger.log(Level.WARNING, "Invalid external URL", e)
+        val safeUrl = url.trim()
+        if (!isSafeWebUrl(safeUrl)) {
             coroutineScope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.profile_error_open_link)) }
-        } catch (e: ActivityNotFoundException) {
-            logger.log(Level.WARNING, "No browser available for external URL", e)
-            coroutineScope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.profile_error_open_link)) }
+        } else {
+            try {
+                uriHandler.openUri(safeUrl)
+            } catch (e: IllegalArgumentException) {
+                logger.log(Level.WARNING, "Invalid external URL", e)
+                coroutineScope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.profile_error_open_link)) }
+            } catch (e: ActivityNotFoundException) {
+                logger.log(Level.WARNING, "No browser available for external URL", e)
+                coroutineScope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.profile_error_open_link)) }
+            }
         }
     }
 
@@ -135,7 +145,20 @@ fun ProfileScreen(
             onRerunClick = viewModel::rerunMatching,
             onCancelRerunClick = viewModel::cancelRerunTracking,
             onViewSuggestionsClick = onNavigateToSuggestions,
+            onSkillClick = { skill -> inspectedSkillName = skill.name },
             modifier = Modifier.padding(innerPadding),
+        )
+    }
+
+    val loadedProfile = (uiState.contentState as? ProfileContentState.Loaded)?.profile
+    val inspectedSkill = loadedProfile?.skills?.firstOrNull {
+        it.name.equals(inspectedSkillName, ignoreCase = true)
+    }
+    inspectedSkill?.let { skill ->
+        SkillProvenanceSheet(
+            skill = skill,
+            onOpenUrl = openExternalUrl,
+            onDismiss = { inspectedSkillName = null },
         )
     }
 
@@ -205,6 +228,7 @@ fun ProfileContent(
     onCancelRerunClick: () -> Unit,
     onViewSuggestionsClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onSkillClick: (SkillItem) -> Unit = {},
 ) {
     when (val content = uiState.contentState) {
         ProfileContentState.Loading -> Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -230,7 +254,7 @@ fun ProfileContent(
                 if (uiState.isRefreshing) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 ProfileHeaderCard(profile = content.profile)
                 ProfileSummaryAndLinksCard(profile = content.profile, onOpenUrl = onOpenUrl)
-                ProfileSkillsCard(profile = content.profile)
+                ProfileSkillsCard(profile = content.profile, onSkillClick = onSkillClick)
                 ProfileExperiencesCard(experiences = content.profile.experiences)
                 ProfileRerunCard(
                     rerunState = uiState.rerunState,
@@ -249,43 +273,18 @@ fun ProfileContent(
 @Composable
 private fun ProfileLoadedPreview() {
     val sample = CandidateProfile(
-        id = "prof-1",
-        userId = "user-1",
-        fullName = "Nguyễn Văn A",
-        headline = "Fresher Android Developer (Kotlin & Compose)",
-        yearsOfExperience = 1.5,
-        cvFileUrl = null,
-        skills = listOf(
-            SkillItem("Kotlin", SkillCategory.LANGUAGE, SkillLevel.ADVANCED, listOf("cv", "github")),
-            SkillItem("Jetpack Compose", SkillCategory.FRAMEWORK, SkillLevel.INTERMEDIATE, listOf("cv", "github")),
-            SkillItem("PostgreSQL", SkillCategory.DATABASE, SkillLevel.INTERMEDIATE, listOf("cv")),
-        ),
-        experiences = listOf(
-            ExperienceItem("JobRadar App", "Khóa luận", ExperienceType.PROJECT, "2026", "AI matching app", listOf("Kotlin")),
-        ),
-        externalLinks = ExternalLinks(github = "https://github.com/nguyenvana", portfolio = "https://nguyenvana.dev"),
+        id = "prof-1", userId = "user-1", fullName = "Nguyễn Văn A",
+        headline = "Fresher Android Developer", yearsOfExperience = 1.5, cvFileUrl = null,
+        skills = listOf(SkillItem("Kotlin", SkillCategory.LANGUAGE, SkillLevel.ADVANCED, listOf("cv", "github"))),
+        experiences = listOf(ExperienceItem("JobRadar App", "Khóa luận", ExperienceType.PROJECT, "2026")),
+        externalLinks = ExternalLinks(github = "https://github.com/nguyenvana"),
         enrichmentSummary = EnrichmentSummary("nguyenvana", githubPublicRepos = 14, githubTotalStars = 32),
-        profileSummary = "Lập trình viên Android định hướng Clean Architecture.",
-        createdAt = null,
-        updatedAt = null,
+        profileSummary = "Lập trình viên Android.", createdAt = null, updatedAt = null,
     )
     JobRadarTheme {
         ProfileContent(
             uiState = ProfileUiState(contentState = ProfileContentState.Loaded(sample), suggestRerun = true),
-            onOpenUrl = {}, onRetryLoad = {}, onScanCvClick = {},
-            onRerunClick = {}, onCancelRerunClick = {}, onViewSuggestionsClick = {},
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun ProfileEmptyPreview() {
-    JobRadarTheme {
-        ProfileContent(
-            uiState = ProfileUiState(contentState = ProfileContentState.Empty),
-            onOpenUrl = {}, onRetryLoad = {}, onScanCvClick = {},
-            onRerunClick = {}, onCancelRerunClick = {}, onViewSuggestionsClick = {},
+            onOpenUrl = {}, onRetryLoad = {}, onScanCvClick = {}, onRerunClick = {}, onCancelRerunClick = {}, onViewSuggestionsClick = {},
         )
     }
 }

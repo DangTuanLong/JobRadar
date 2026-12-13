@@ -272,4 +272,50 @@
     <string name="interview_rubric_topics">Chủ đề nên ôn tập</string>
     <string name="interview_action_practice_again">Luyện phiên mới</string>
     <string name="interview_action_restart_cd">Bắt đầu phiên phỏng vấn mới</string>
+
+    <!-- Phase 7.5: Profile Skill Provenance & 2-Way Match/Tailor Explainability -->
+    <string name="profile_skills_tap_hint">Chạm vào từng kỹ năng để xem nguồn bằng chứng và lý do đánh giá</string>
+    <string name="profile_provenance_level_label">Mức độ: %1$s</string>
+    <string name="profile_provenance_verified_github">Đã xác thực GitHub</string>
+    <string name="profile_provenance_level_rationale_title">Lý do đánh giá mức độ</string>
+    <string name="profile_provenance_level_rationale_empty">Chưa có giải thích chi tiết cho mức độ kỹ năng này.</string>
+    <string name="profile_provenance_sources_title">Nguồn bằng chứng (%1$d)</string>
+    <string name="profile_provenance_sources_empty">Chưa có trích dẫn nguồn chi tiết. Quét lại CV hoặc chạy đối chiếu để cập nhật truy vết.</string>
+    <string name="profile_provenance_open_link">Mở liên kết nguồn</string>
+    <string name="profile_provenance_close">Đóng</string>
+    <string name="evidence_source_cv">CV</string>
+    <string name="evidence_source_github">GitHub Repo</string>
+    <string name="evidence_source_portfolio">Portfolio</string>
+    <string name="evidence_source_linkedin">LinkedIn PDF</string>
+    <string name="evidence_source_none">Chưa có trong hồ sơ</string>
+
+    <string name="match_detail_pillar_positive">Điểm cộng: %1$s</string>
+    <string name="match_detail_pillar_limiting">Giới hạn: %1$s</string>
+    <string name="match_detail_cite_candidate">Hồ sơ: %1$s</string>
+    <string name="match_detail_cite_company">Công ty/JD: %1$s</string>
+    <string name="match_detail_skill_evidence_action">Nguồn &amp; Lý do</string>
+    <string name="match_detail_matched_tap_hint">Chạm kỹ năng phù hợp để xem dẫn chứng đối chiếu 2 chiều</string>
+    <string name="match_detail_twoway_preview_title">Đối chiếu kỹ năng 2 chiều nổi bật</string>
+    <string name="match_detail_twoway_other_skills">Chọn kỹ năng để xem nguồn &amp; lý do chi tiết</string>
+    <string name="match_detail_twoway_view_detail">Xem chi tiết</string>
+    <string name="match_detail_twoway_sheet_title">Đối chiếu nguồn 2 chiều</string>
+    <string name="match_detail_twoway_status_matched">Kỹ năng phù hợp</string>
+    <string name="match_detail_twoway_status_missing">Kỹ năng cần bổ sung</string>
+    <string name="match_detail_twoway_verified_badge">Đã xác thực nguồn</string>
+    <string name="match_detail_twoway_candidate_block">Bằng chứng từ Hồ sơ của bạn</string>
+    <string name="match_detail_twoway_candidate_empty">Chưa ghi nhận bằng chứng trực tiếp trong CV hoặc GitHub của bạn.</string>
+    <string name="match_detail_twoway_company_block">Yêu cầu từ Công ty &amp; JD</string>
+    <string name="match_detail_twoway_company_empty">Yêu cầu kỹ thuật được trích từ JD và hồ sơ công ty.</string>
+    <string name="match_detail_twoway_rationale_block">Lý do đánh giá</string>
+    <string name="match_detail_twoway_open_source">Mở nguồn gốc</string>
+    <string name="company_source_jd_required">JD Bắt buộc</string>
+    <string name="company_source_jd_nice">JD Ưu tiên</string>
+    <string name="company_source_jd_desc">Mô tả JD</string>
+    <string name="company_source_tech_stack">Tech Stack Công ty</string>
+    <string name="company_source_web">Bằng chứng Web</string>
+
+    <string name="match_detail_tailor_jd_block_title">Yêu cầu JD mục tiêu &amp; Lý do cải thiện</string>
+    <string name="match_detail_tailor_jd_target">Mục tiêu JD: %1$s</string>
+    <string name="match_detail_tailor_improvement_rationale">Lý do cải thiện: %1$s</string>
+    <string name="match_detail_tailor_project_gap_rationale">Lý do phù hợp với công ty: %1$s</string>
 </resources>

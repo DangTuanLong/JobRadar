@@ -150,8 +150,17 @@ fun MatchDetailScreen(
             onRequestTailor = { viewModel.requestCvTailoring(forceRefresh = false) },
             onRefreshTailor = { viewModel.requestCvTailoring(forceRefresh = true) },
             onCopyText = copyToClipboard,
+            onInspectSkill = viewModel::inspectSkillEvidence,
             onStartMockInterview = onStartMockInterview,
             modifier = Modifier.padding(innerPadding),
+        )
+    }
+
+    (uiState as? MatchDetailUiState.Loaded)?.inspectedSkillAssessment?.let { assessment ->
+        TwoWaySkillEvidenceSheet(
+            assessment = assessment,
+            onOpenUrl = openSafeUrl,
+            onDismiss = viewModel::dismissSkillEvidence,
         )
     }
 }
@@ -167,6 +176,7 @@ fun MatchDetailContent(
     onRequestTailor: () -> Unit = {},
     onRefreshTailor: () -> Unit = {},
     onCopyText: (String) -> Unit = {},
+    onInspectSkill: (String) -> Unit = {},
     onStartMockInterview: (matchId: String, companyName: String, jobTitle: String) -> Unit = { _, _, _ -> },
 ) {
     when (uiState) {
@@ -200,8 +210,12 @@ fun MatchDetailContent(
                 ScoreBreakdownCard(
                     breakdown = match.scoreBreakdown,
                     projectedSkillsScore = uiState.whatIfProjection.projectedSkillsScore,
+                    pillarExplanations = match.explanationDetails.pillarExplanations,
                 )
-                AiReasoningCard(reasoning = match.reasoning)
+                AiReasoningCard(
+                    reasoning = match.reasoning,
+                    keyClaims = match.explanationDetails.keyClaims,
+                )
                 WhatIfSimulatorCard(
                     matchedSkills = match.matchedSkills,
                     missingSkills = match.missingSkills,
@@ -209,7 +223,15 @@ fun MatchDetailContent(
                     projection = uiState.whatIfProjection,
                     onToggleMissingSkill = onToggleMissingSkill,
                     onResetSimulation = onResetSimulation,
+                    skillAssessments = match.explanationDetails.skillAssessments,
+                    onInspectSkill = onInspectSkill,
                 )
+                if (match.explanationDetails.skillAssessments.isNotEmpty()) {
+                    TwoWaySkillPreviewCard(
+                        assessments = match.explanationDetails.skillAssessments,
+                        onInspectSkill = onInspectSkill,
+                    )
+                }
                 CvTailorDiffSection(
                     tailorState = uiState.tailorState,
                     onRequestTailor = onRequestTailor,
@@ -239,38 +261,15 @@ fun MatchDetailContent(
 @Composable
 private fun MatchDetailLoadedPreview() {
     val sample = MatchResult(
-        id = "m-1",
-        jobId = "job-1",
-        profileId = "prof-1",
-        companyId = "comp-1",
-        jobPostingId = "jp-1",
-        companyName = "MoMo (M_Service)",
-        companyWebsite = "https://momo.vn",
-        companyLocation = "TP. Hồ Chí Minh",
-        companyIndustry = "Fintech",
-        companySizeRange = "1000+",
-        jobTitle = "Fresher Android Developer (Kotlin)",
-        jobLevel = "fresher",
-        jobSourceUrl = null,
-        matchScore = 88,
-        scoreBreakdown = ScoreBreakdown(skills = 92, experience = 80, projects = 88),
-        matchedSkills = listOf("Kotlin", "Jetpack Compose", "Coroutines", "Hilt"),
-        missingSkills = listOf("Ktor Client", "CI/CD Fastlane"),
-        reasoning = "Hồ sơ đáp ứng tốt Kotlin và Jetpack Compose, đồng thời dự án GitHub chứng minh kinh nghiệm thực tế.",
-        webEvidence = listOf(
-            WebEvidence(
-                title = "MoMo Engineering — Mobile Tech Stack 2026",
-                url = "https://momo.vn/tech-blog",
-                snippet = "Ứng dụng Android sử dụng Kotlin, Jetpack Compose và Clean Architecture.",
-            ),
-        ),
+        id = "m-1", jobId = "job-1", profileId = "prof-1", companyId = "comp-1",
+        jobPostingId = "jp-1", companyName = "MoMo (M_Service)", companyWebsite = "https://momo.vn",
+        companyLocation = "TP. Hồ Chí Minh", companyIndustry = "Fintech", companySizeRange = "1000+",
+        jobTitle = "Fresher Android Developer (Kotlin)", jobLevel = "fresher", jobSourceUrl = null,
+        matchScore = 88, scoreBreakdown = ScoreBreakdown(skills = 92, experience = 80, projects = 88),
+        matchedSkills = listOf("Kotlin", "Jetpack Compose"), missingSkills = listOf("Ktor Client"),
+        reasoning = "Hồ sơ đáp ứng tốt Kotlin và Jetpack Compose.",
+        webEvidence = listOf(WebEvidence("MoMo Engineering", "https://momo.vn/tech-blog", "Kotlin & Compose.")),
         createdAt = null,
     )
-    JobRadarTheme {
-        MatchDetailContent(
-            uiState = MatchDetailUiState.Loaded(sample),
-            onOpenUrl = {},
-            onRetry = {},
-        )
-    }
+    JobRadarTheme { MatchDetailContent(uiState = MatchDetailUiState.Loaded(sample), onOpenUrl = {}, onRetry = {}) }
 }

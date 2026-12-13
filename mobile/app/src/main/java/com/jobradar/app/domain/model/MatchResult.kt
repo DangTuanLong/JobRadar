@@ -46,9 +46,13 @@ data class MatchResult(
     val reasoning: String?,
     val webEvidence: List<WebEvidence>,
     val createdAt: String?,
+    val explanationDetails: MatchExplanationDetails = MatchExplanationDetails(),
 ) {
     val hasSafeCompanyWebsite: Boolean
         get() = isSafeWebUrl(companyWebsite)
+
+    fun findSkillAssessment(skillName: String): SkillAssessment? =
+        explanationDetails.findAssessment(skillName)
 }
 
 enum class MatchSortOption {

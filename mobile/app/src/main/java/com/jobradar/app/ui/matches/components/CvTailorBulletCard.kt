@@ -108,6 +108,10 @@ fun GroundedBulletDiffCard(
                 }
             }
 
+            if (bullet.hasJdAlignmentDetails) {
+                BulletJdAlignmentBlock(bullet = bullet)
+            }
+
             if (showEvidence) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),

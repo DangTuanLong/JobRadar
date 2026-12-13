@@ -5,6 +5,7 @@ import com.jobradar.app.domain.model.CvTailorSuggestion
 import com.jobradar.app.domain.model.GroundedBulletRewrite
 import com.jobradar.app.domain.model.ProjectUpgradeSuggestion
 import com.jobradar.app.domain.model.TailorEvidenceSource
+import com.jobradar.app.domain.model.TailorJdSourceType
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.util.Locale
@@ -26,6 +27,9 @@ data class GroundedBulletRewriteDto(
     @SerialName("evidence_ref") val evidenceRef: String = "",
     @SerialName("evidence_excerpt") val evidenceExcerpt: String = "",
     @SerialName("grounding_verified") val groundingVerified: Boolean = false,
+    @SerialName("jd_source_type") val jdSourceType: String? = null,
+    @SerialName("jd_requirement_target") val jdRequirementTarget: String? = null,
+    @SerialName("improvement_rationale") val improvementRationale: String? = null,
 )
 
 @Serializable
@@ -35,6 +39,7 @@ data class ProjectUpgradeSuggestionDto(
     val description: String = "",
     @SerialName("reference_repo") val referenceRepo: String? = null,
     @SerialName("estimated_effort") val estimatedEffort: String? = null,
+    @SerialName("company_gap_rationale") val companyGapRationale: String? = null,
 )
 
 @Serializable
@@ -63,6 +68,9 @@ fun GroundedBulletRewriteDto.toDomain(): GroundedBulletRewrite = GroundedBulletR
     evidenceRef = evidenceRef,
     evidenceExcerpt = evidenceExcerpt,
     groundingVerified = groundingVerified,
+    jdSourceType = TailorJdSourceType.fromWireValue(jdSourceType.orEmpty()),
+    jdRequirementTarget = jdRequirementTarget?.trim().orEmpty(),
+    improvementRationale = improvementRationale?.trim().orEmpty(),
 )
 
 fun ProjectUpgradeSuggestionDto.toDomain(): ProjectUpgradeSuggestion = ProjectUpgradeSuggestion(
@@ -71,6 +79,7 @@ fun ProjectUpgradeSuggestionDto.toDomain(): ProjectUpgradeSuggestion = ProjectUp
     description = description,
     referenceRepo = referenceRepo,
     estimatedEffort = estimatedEffort,
+    companyGapRationale = companyGapRationale?.trim().orEmpty(),
 )
 
 fun TailorCvResponseDto.toDomain(): CvTailorSuggestion = CvTailorSuggestion(

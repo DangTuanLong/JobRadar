@@ -3,6 +3,7 @@ package com.jobradar.app.ui.matches.detail
 import androidx.annotation.StringRes
 import com.jobradar.app.domain.model.CvTailorSuggestion
 import com.jobradar.app.domain.model.MatchResult
+import com.jobradar.app.domain.model.SkillAssessment
 import com.jobradar.app.domain.usecase.WhatIfScoreCalculator
 import com.jobradar.app.domain.usecase.WhatIfScoreProjection
 
@@ -30,9 +31,13 @@ sealed interface MatchDetailUiState {
             simulatedLearnedSkills = simulatedLearnedSkills,
         ),
         val tailorState: CvTailorUiState = CvTailorUiState.Idle,
+        val inspectedSkillName: String? = null,
     ) : MatchDetailUiState {
         val projectedScore: Int
             get() = whatIfProjection.projectedMatchScore
+
+        val inspectedSkillAssessment: SkillAssessment?
+            get() = inspectedSkillName?.let { match.findSkillAssessment(it) }
     }
 
     data class Error(@param:StringRes val messageRes: Int) : MatchDetailUiState

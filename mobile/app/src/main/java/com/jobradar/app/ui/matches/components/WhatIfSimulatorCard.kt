@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CheckCircleOutline
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -32,6 +33,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.R
+import com.jobradar.app.domain.model.SkillAssessment
+import com.jobradar.app.domain.model.SkillMatchStatus
 import com.jobradar.app.domain.usecase.WhatIfScoreProjection
 import java.util.Locale
 
@@ -44,8 +47,12 @@ fun WhatIfSimulatorCard(
     onToggleMissingSkill: (String) -> Unit,
     onResetSimulation: () -> Unit,
     modifier: Modifier = Modifier,
+    skillAssessments: List<SkillAssessment> = emptyList(),
+    onInspectSkill: (String) -> Unit = {},
 ) {
     val selectedKeys = simulatedLearnedSkills.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+    val assessmentKeys = skillAssessments.map { it.skillName.trim().lowercase(Locale.ROOT) }.toSet()
+    val firstMissingAssessment = skillAssessments.firstOrNull { it.status == SkillMatchStatus.MISSING }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -64,14 +71,35 @@ fun WhatIfSimulatorCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            MatchedSkillsGroup(matchedSkills = matchedSkills)
+            MatchedSkillsGroup(
+                matchedSkills = matchedSkills,
+                assessmentKeys = assessmentKeys,
+                onInspectSkill = onInspectSkill,
+            )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.match_detail_missing_skills),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.secondary,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.match_detail_missing_skills),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                    firstMissingAssessment?.let { target ->
+                        TextButton(onClick = { onInspectSkill(target.skillName) }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(text = stringResource(R.string.match_detail_skill_evidence_action))
+                        }
+                    }
+                }
                 if (missingSkills.isEmpty()) {
                     Text(
                         text = stringResource(R.string.match_detail_no_missing_skills),
@@ -119,7 +147,11 @@ fun WhatIfSimulatorCard(
 }
 
 @Composable
-private fun MatchedSkillsGroup(matchedSkills: List<String>) {
+private fun MatchedSkillsGroup(
+    matchedSkills: List<String>,
+    assessmentKeys: Set<String>,
+    onInspectSkill: (String) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = stringResource(R.string.match_detail_matched_skills),
@@ -133,12 +165,25 @@ private fun MatchedSkillsGroup(matchedSkills: List<String>) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
+            val hasAnyAssessment = matchedSkills.any {
+                it.trim().lowercase(Locale.ROOT) in assessmentKeys
+            }
+            if (hasAnyAssessment) {
+                Text(
+                    text = stringResource(R.string.match_detail_matched_tap_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 matchedSkills.forEach { skill ->
+                    val canInspect = skill.trim().lowercase(Locale.ROOT) in assessmentKeys
                     Surface(
+                        onClick = { if (canInspect) onInspectSkill(skill) },
+                        enabled = canInspect,
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.tertiaryContainer,
                         border = BorderStroke(
@@ -162,6 +207,15 @@ private fun MatchedSkillsGroup(matchedSkills: List<String>) {
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
+                            if (canInspect) {
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                         }
                     }
                 }

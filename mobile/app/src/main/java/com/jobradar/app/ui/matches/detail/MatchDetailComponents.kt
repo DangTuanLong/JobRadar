@@ -28,7 +28,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.R
+import com.jobradar.app.domain.model.KeyClaim
 import com.jobradar.app.domain.model.MatchResult
+import com.jobradar.app.domain.model.PillarExplanation
+import com.jobradar.app.domain.model.PillarExplanations
 import com.jobradar.app.domain.model.ScoreBreakdown
 import com.jobradar.app.ui.matches.formatJobLevelLabel
 
@@ -148,6 +151,7 @@ fun ScoreBreakdownCard(
     breakdown: ScoreBreakdown,
     modifier: Modifier = Modifier,
     projectedSkillsScore: Int = breakdown.skills,
+    pillarExplanations: PillarExplanations? = null,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -169,14 +173,17 @@ fun ScoreBreakdownCard(
                 label = stringResource(R.string.match_detail_pillar_skills),
                 score = breakdown.skills,
                 projectedScore = projectedSkillsScore,
+                explanation = pillarExplanations?.skills,
             )
             ScorePillarRow(
                 label = stringResource(R.string.match_detail_pillar_experience),
                 score = breakdown.experience,
+                explanation = pillarExplanations?.experience,
             )
             ScorePillarRow(
                 label = stringResource(R.string.match_detail_pillar_projects),
                 score = breakdown.projects,
+                explanation = pillarExplanations?.projects,
             )
         }
     }
@@ -187,6 +194,7 @@ private fun ScorePillarRow(
     label: String,
     score: Int,
     projectedScore: Int = score,
+    explanation: PillarExplanation? = null,
 ) {
     val isBoosted = projectedScore > score
     val displayed = if (isBoosted) projectedScore else score
@@ -231,6 +239,9 @@ private fun ScorePillarRow(
             },
             modifier = Modifier.fillMaxWidth(),
         )
+        if (explanation != null && explanation.hasContent) {
+            PillarExplanationInlineBlock(explanation = explanation)
+        }
     }
 }
 
@@ -238,6 +249,7 @@ private fun ScorePillarRow(
 fun AiReasoningCard(
     reasoning: String?,
     modifier: Modifier = Modifier,
+    keyClaims: List<KeyClaim> = emptyList(),
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -262,12 +274,16 @@ fun AiReasoningCard(
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = reasoning?.takeIf { it.isNotBlank() }
-                    ?: stringResource(R.string.match_detail_reasoning_empty),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (keyClaims.isNotEmpty()) {
+                KeyClaimEvidenceList(keyClaims = keyClaims)
+            } else {
+                Text(
+                    text = reasoning?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.match_detail_reasoning_empty),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
     }
 }

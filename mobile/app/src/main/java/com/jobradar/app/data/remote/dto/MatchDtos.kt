@@ -1,5 +1,6 @@
 package com.jobradar.app.data.remote.dto
 
+import com.jobradar.app.domain.model.MatchExplanationDetails
 import com.jobradar.app.domain.model.MatchResult
 import com.jobradar.app.domain.model.ScoreBreakdown
 import com.jobradar.app.domain.model.WebEvidence
@@ -36,6 +37,7 @@ data class MatchResultDto(
     @SerialName("missing_skills") val missingSkills: List<String> = emptyList(),
     val reasoning: String? = null,
     @SerialName("web_evidence") val webEvidence: List<WebEvidenceDto> = emptyList(),
+    @SerialName("explanation_details") val explanationDetails: MatchExplanationDetailsDto? = null,
     @SerialName("company_name") val companyName: String? = null,
     @SerialName("company_website") val companyWebsite: String? = null,
     @SerialName("company_location") val companyLocation: String? = null,
@@ -80,4 +82,5 @@ fun MatchResultDto.toDomain(): MatchResult = MatchResult(
     reasoning = reasoning,
     webEvidence = webEvidence.map { it.toDomain() },
     createdAt = createdAt,
+    explanationDetails = explanationDetails?.toDomain() ?: MatchExplanationDetails(),
 )

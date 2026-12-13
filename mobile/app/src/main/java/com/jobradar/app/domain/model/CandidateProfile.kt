@@ -51,15 +51,60 @@ enum class ExperienceType(val wireValue: String) {
     }
 }
 
+enum class SkillEvidenceSourceType(val wireValue: String) {
+    CV("cv"),
+    GITHUB("github"),
+    PORTFOLIO("portfolio"),
+    LINKEDIN_PDF("linkedin_pdf"),
+    ;
+
+    companion object {
+        fun fromWireValue(raw: String): SkillEvidenceSourceType = when (raw.trim().lowercase()) {
+            "github", "github_repo" -> GITHUB
+            "portfolio" -> PORTFOLIO
+            "linkedin_pdf", "linkedin" -> LINKEDIN_PDF
+            else -> CV
+        }
+    }
+}
+
+data class SkillEvidenceItem(
+    val sourceType: SkillEvidenceSourceType = SkillEvidenceSourceType.CV,
+    val sourceLabel: String,
+    val sourceUrl: String? = null,
+    val proofExcerpt: String,
+) {
+    val hasSafeSourceUrl: Boolean
+        get() = isSafeWebUrl(sourceUrl)
+}
+
+data class GitHubRepoSummary(
+    val name: String,
+    val htmlUrl: String? = null,
+    val language: String? = null,
+    val stars: Int = 0,
+    val topics: List<String> = emptyList(),
+    val description: String? = null,
+    val readmeExcerpt: String? = null,
+) {
+    val hasSafeHtmlUrl: Boolean
+        get() = isSafeWebUrl(htmlUrl)
+}
+
 @Immutable
 data class SkillItem(
     val name: String,
     val category: SkillCategory = SkillCategory.OTHER,
     val level: SkillLevel = SkillLevel.INTERMEDIATE,
     val verifiedBy: List<String> = emptyList(),
+    val levelRationale: String? = null,
+    val evidenceItems: List<SkillEvidenceItem> = emptyList(),
 ) {
     val isGithubVerified: Boolean
         get() = verifiedBy.any { it.equals(GITHUB_VERIFICATION_SOURCE, ignoreCase = true) }
+
+    val hasProvenanceDetails: Boolean
+        get() = !levelRationale.isNullOrBlank() || evidenceItems.isNotEmpty()
 
     companion object {
         const val GITHUB_VERIFICATION_SOURCE = "github"
@@ -99,6 +144,7 @@ data class EnrichmentSummary(
     val githubHighlights: List<String> = emptyList(),
     val portfolioSummary: String? = null,
     val linkedinVerified: Boolean = false,
+    val githubRepos: List<GitHubRepoSummary> = emptyList(),
 )
 
 @Immutable

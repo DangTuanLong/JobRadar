@@ -30,7 +30,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.BuildConfig
 import com.jobradar.app.R
+import com.jobradar.app.domain.model.GroundedBulletRewrite
 import com.jobradar.app.domain.model.ProjectUpgradeSuggestion
+import com.jobradar.app.domain.model.TailorJdSourceType
 
 @Composable
 fun CvTailorLoadingCard(modifier: Modifier = Modifier) {
@@ -184,7 +186,85 @@ fun ProjectUpgradeRecommendationsCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (item.companyGapRationale.isNotBlank()) {
+                        Text(
+                            text = stringResource(
+                                R.string.match_detail_tailor_project_gap_rationale,
+                                item.companyGapRationale,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun BulletJdAlignmentBlock(
+    bullet: GroundedBulletRewrite,
+    modifier: Modifier = Modifier,
+) {
+    val sourceRes = when (bullet.jdSourceType) {
+        TailorJdSourceType.JD_REQUIRED -> R.string.company_source_jd_required
+        TailorJdSourceType.JD_NICE_TO_HAVE -> R.string.company_source_jd_nice
+        TailorJdSourceType.JD_DESCRIPTION -> R.string.company_source_jd_desc
+        TailorJdSourceType.COMPANY_TECH_STACK -> R.string.company_source_tech_stack
+    }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.match_detail_tailor_jd_block_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = stringResource(sourceRes),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            if (bullet.jdRequirementTarget.isNotBlank()) {
+                Text(
+                    text = stringResource(
+                        R.string.match_detail_tailor_jd_target,
+                        bullet.jdRequirementTarget,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (bullet.improvementRationale.isNotBlank()) {
+                Text(
+                    text = stringResource(
+                        R.string.match_detail_tailor_improvement_rationale,
+                        bullet.improvementRationale,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

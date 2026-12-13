@@ -104,6 +104,24 @@ class MatchDetailViewModel @Inject constructor(
         }
     }
 
+    fun inspectSkillEvidence(skillName: String) {
+        val cleanName = skillName.trim()
+        if (cleanName.isEmpty()) return
+        _uiState.update { current ->
+            val loaded = current as? MatchDetailUiState.Loaded ?: return@update current
+            val matchedAssessment = loaded.match.findSkillAssessment(cleanName) ?: return@update current
+            loaded.copy(inspectedSkillName = matchedAssessment.skillName)
+        }
+    }
+
+    fun dismissSkillEvidence() {
+        _uiState.update { current ->
+            val loaded = current as? MatchDetailUiState.Loaded ?: return@update current
+            if (loaded.inspectedSkillName == null) return@update current
+            loaded.copy(inspectedSkillName = null)
+        }
+    }
+
     fun requestCvTailoring(forceRefresh: Boolean = false) {
         val snapshot = _uiState.value as? MatchDetailUiState.Loaded ?: return
         if (snapshot.tailorState is CvTailorUiState.Loading) return

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.WorkOutline
@@ -40,6 +41,7 @@ import com.jobradar.app.domain.model.SkillItem
 fun ProfileSkillsCard(
     profile: CandidateProfile,
     modifier: Modifier = Modifier,
+    onSkillClick: (SkillItem) -> Unit = {},
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -73,12 +75,21 @@ fun ProfileSkillsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
+                Text(
+                    text = stringResource(R.string.profile_skills_tap_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     profile.sortedSkills.forEach { skill ->
-                        SkillBadgeChip(skill = skill)
+                        SkillBadgeChip(
+                            skill = skill,
+                            onClick = { onSkillClick(skill) },
+                        )
                     }
                 }
             }
@@ -89,6 +100,7 @@ fun ProfileSkillsCard(
 @Composable
 private fun SkillBadgeChip(
     skill: SkillItem,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isVerified = skill.isGithubVerified
@@ -109,6 +121,7 @@ private fun SkillBadgeChip(
     }
 
     Surface(
+        onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(10.dp),
         color = containerColor,
@@ -147,6 +160,13 @@ private fun SkillBadgeChip(
                     )
                 }
             }
+            Spacer(modifier = Modifier.width(5.dp))
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = contentColor.copy(alpha = if (skill.hasProvenanceDetails) 0.78f else 0.45f),
+                modifier = Modifier.size(14.dp),
+            )
         }
     }
 }
