@@ -1,10 +1,13 @@
 package com.jobradar.app.data.remote.dto
 
+import com.jobradar.app.domain.model.CitedFeedbackItem
 import com.jobradar.app.domain.model.InterviewSession
 import com.jobradar.app.domain.model.InterviewSessionStatus
 import com.jobradar.app.domain.model.InterviewTurn
 import com.jobradar.app.domain.model.InterviewTurnRole
+import com.jobradar.app.domain.model.PillarEvaluationDetail
 import com.jobradar.app.domain.model.RubricBreakdown
+import com.jobradar.app.domain.model.RubricPillarRationales
 import com.jobradar.app.domain.model.SummaryFeedback
 import com.jobradar.app.domain.model.TurnFeedback
 import com.jobradar.app.domain.model.TurnScoreHint
@@ -33,26 +36,51 @@ data class SubmitInterviewTurnRequestDto(
 
 @Serializable
 data class TurnFeedbackDto(
-    @SerialName("score_hint")
-    val scoreHint: String = "partial",
-    @SerialName("key_takeaway")
-    val keyTakeaway: String = "",
+    @SerialName("score_hint") val scoreHint: String = "partial",
+    @SerialName("key_takeaway") val keyTakeaway: String = "",
+    @SerialName("demonstrated_proof") val demonstratedProof: String? = null,
+    @SerialName("missing_mechanics") val missingMechanics: String? = null,
+    @SerialName("reference_anchor") val referenceAnchor: String? = null,
 )
 
 @Serializable
 data class RubricBreakdownDto(
     val fundamentals: Int = 0,
-    @SerialName("project_depth")
-    val projectDepth: Int = 0,
+    @SerialName("project_depth") val projectDepth: Int = 0,
     val communication: Int = 0,
+)
+
+@Serializable
+data class PillarEvaluationDetailDto(
+    val score: Int = 0,
+    val rationale: String? = null,
+    @SerialName("cited_turns") val citedTurns: List<Int>? = null,
+    @SerialName("turn_quotes") val turnQuotes: List<String>? = null,
+)
+
+@Serializable
+data class RubricPillarRationalesDto(
+    val fundamentals: PillarEvaluationDetailDto? = null,
+    @SerialName("project_depth") val projectDepth: PillarEvaluationDetailDto? = null,
+    val communication: PillarEvaluationDetailDto? = null,
+)
+
+@Serializable
+data class CitedFeedbackItemDto(
+    val claim: String? = null,
+    @SerialName("cited_turns") val citedTurns: List<Int>? = null,
+    val evidence: String? = null,
+    @SerialName("target_context") val targetContext: String? = null,
 )
 
 @Serializable
 data class SummaryFeedbackDto(
     val strengths: List<String> = emptyList(),
     val improvements: List<String> = emptyList(),
-    @SerialName("recommended_topics")
-    val recommendedTopics: List<String> = emptyList(),
+    @SerialName("recommended_topics") val recommendedTopics: List<String> = emptyList(),
+    @SerialName("pillar_rationales") val pillarRationales: RubricPillarRationalesDto? = null,
+    @SerialName("cited_strengths") val citedStrengths: List<CitedFeedbackItemDto>? = null,
+    @SerialName("cited_improvements") val citedImprovements: List<CitedFeedbackItemDto>? = null,
 )
 
 @Serializable
@@ -162,6 +190,9 @@ fun TurnFeedbackDto.toDomain(): TurnFeedback = TurnFeedback(
         else -> TurnScoreHint.PARTIAL
     },
     keyTakeaway = keyTakeaway.trim(),
+    demonstratedProof = demonstratedProof?.trim()?.takeIf { it.isNotEmpty() },
+    missingMechanics = missingMechanics?.trim()?.takeIf { it.isNotEmpty() },
+    referenceAnchor = referenceAnchor?.trim()?.takeIf { it.isNotEmpty() },
 )
 
 fun RubricBreakdownDto.toDomain(): RubricBreakdown = RubricBreakdown(
@@ -170,10 +201,37 @@ fun RubricBreakdownDto.toDomain(): RubricBreakdown = RubricBreakdown(
     communication = communication.coerceIn(0, 100),
 )
 
+fun PillarEvaluationDetailDto.toDomain(): PillarEvaluationDetail = PillarEvaluationDetail(
+    score = score.coerceIn(0, 100),
+    rationale = rationale?.trim().orEmpty(),
+    citedTurns = citedTurns.orEmpty().filter { it > 0 }.distinct(),
+    turnQuotes = turnQuotes.orEmpty().mapNotNull { it.trim().takeIf(String::isNotEmpty) },
+)
+
+fun RubricPillarRationalesDto.toDomain(): RubricPillarRationales = RubricPillarRationales(
+    fundamentals = fundamentals?.toDomain() ?: PillarEvaluationDetail(),
+    projectDepth = projectDepth?.toDomain() ?: PillarEvaluationDetail(),
+    communication = communication?.toDomain() ?: PillarEvaluationDetail(),
+)
+
+fun CitedFeedbackItemDto.toDomain(): CitedFeedbackItem? {
+    val cleanClaim = claim?.trim().orEmpty()
+    if (cleanClaim.isEmpty()) return null
+    return CitedFeedbackItem(
+        claim = cleanClaim,
+        citedTurns = citedTurns.orEmpty().filter { it > 0 }.distinct(),
+        evidence = evidence?.trim().orEmpty(),
+        targetContext = targetContext?.trim().orEmpty(),
+    )
+}
+
 fun SummaryFeedbackDto.toDomain(): SummaryFeedback = SummaryFeedback(
     strengths = strengths.map { it.trim() }.filter { it.isNotEmpty() },
     improvements = improvements.map { it.trim() }.filter { it.isNotEmpty() },
     recommendedTopics = recommendedTopics.map { it.trim() }.filter { it.isNotEmpty() },
+    pillarRationales = pillarRationales?.toDomain(),
+    citedStrengths = citedStrengths.orEmpty().mapNotNull { it.toDomain() },
+    citedImprovements = citedImprovements.orEmpty().mapNotNull { it.toDomain() },
 )
 
 fun InterviewTurnDto.toDomain(): InterviewTurn = InterviewTurn(

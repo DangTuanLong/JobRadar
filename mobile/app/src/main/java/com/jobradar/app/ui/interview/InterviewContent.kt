@@ -18,6 +18,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -25,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.BuildConfig
 import com.jobradar.app.R
+import com.jobradar.app.domain.model.InterviewTurnRole
+import kotlinx.coroutines.launch
 
 @Composable
 fun InterviewContent(
@@ -83,11 +90,23 @@ fun InterviewContent(
         InterviewPhase.Completed,
         -> {
             val listState = rememberLazyListState()
+            val coroutineScope = rememberCoroutineScope()
+            var highlightedTurnNumber by rememberSaveable { mutableStateOf<Int?>(null) }
             val lastContentLen = uiState.messages.lastOrNull()?.content?.length ?: 0
             LaunchedEffect(uiState.messages.size, lastContentLen, uiState.overallScore) {
                 val totalItems = listState.layoutInfo.totalItemsCount
                 if (totalItems > 0) {
                     listState.animateScrollToItem(totalItems - 1)
+                }
+            }
+
+            val onScrollToTurn: (Int) -> Unit = { targetTurn ->
+                val targetIndex = uiState.messages.indexOfFirst {
+                    it.role == InterviewTurnRole.CANDIDATE && it.turnNumber == targetTurn
+                }.takeIf { it >= 0 } ?: uiState.messages.indexOfFirst { it.turnNumber == targetTurn }
+                if (targetIndex >= 0) {
+                    highlightedTurnNumber = targetTurn
+                    coroutineScope.launch { listState.animateScrollToItem(targetIndex) }
                 }
             }
 
@@ -102,7 +121,11 @@ fun InterviewContent(
                     key = { it.id },
                     contentType = { "interview_turn_bubble" },
                 ) { item ->
-                    InterviewChatBubble(message = item)
+                    InterviewChatBubble(
+                        message = item,
+                        isHighlighted = item.role == InterviewTurnRole.CANDIDATE &&
+                            item.turnNumber == highlightedTurnNumber,
+                    )
                 }
 
                 val streamErrorRes = uiState.streamErrorRes
@@ -144,6 +167,7 @@ fun InterviewContent(
                             rubric = rubric,
                             summary = uiState.summaryFeedback,
                             onPracticeAgain = onPracticeAgain,
+                            onTurnChipClick = onScrollToTurn,
                         )
                     }
                 }

@@ -168,4 +168,44 @@ class InterviewSseClientTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun parseInterviewSseEvent_decodesV12CitationsAndLegacyV11PayloadsSafely() {
+        val v12TurnComplete = parseInterviewSseEvent(
+            type = "turn_complete",
+            data = """{"turn_number":2,"next_question":"Bạn xử lý backpressure thế nào?","target_skill":"Coroutines Flow","turn_feedback":{"score_hint":"partial","key_takeaway":"Nêu được StateFlow","demonstrated_proof":"Dùng viewModelScope và StateFlow","missing_mechanics":"Chưa nêu exception handler","reference_anchor":"GitHub: JobRadar - StateFlow"},"is_final_turn":false}""",
+            json = json,
+        ) as InterviewStreamEvent.TurnComplete
+        val tf = v12TurnComplete.turnFeedback!!
+        assertTrue(tf.hasDetailedFeedback)
+        assertEquals("Dùng viewModelScope và StateFlow", tf.demonstratedProof)
+        assertEquals("Chưa nêu exception handler", tf.missingMechanics)
+        assertEquals("GitHub: JobRadar - StateFlow", tf.referenceAnchor)
+
+        val v12Evaluation = parseInterviewSseEvent(
+            type = "evaluation",
+            data = """{"overall_score":86,"rubric_breakdown":{"fundamentals":85,"project_depth":88,"communication":84},"summary_feedback":{"strengths":["[Lượt #1] Nắm vững Coroutines"],"improvements":["[Lượt #2] Đào sâu gRPC retry"],"recommended_topics":["gRPC Retry"],"pillar_rationales":{"fundamentals":{"score":85,"rationale":"[Lượt #1] Giải thích rõ Dispatchers","cited_turns":[1,1],"turn_quotes":["Lượt #1 (Kotlin): Dùng viewModelScope"]},"project_depth":{"score":88,"rationale":"[Lượt #2] Dự án có Clean Architecture","cited_turns":[2],"turn_quotes":[]},"communication":{"score":84,"rationale":"[Lượt #1] Trình bày mạch lạc","cited_turns":[1],"turn_quotes":null}},"cited_strengths":[{"claim":"Làm chủ StateFlow","cited_turns":[1],"evidence":"Lượt #1: Em dùng StateFlow","target_context":"GitHub: JobRadar"}],"cited_improvements":[{"claim":"Cần bổ sung retry policy","cited_turns":[2],"evidence":"Lượt #2: Chưa nêu backoff","target_context":"JD: gRPC"}]}}""",
+            json = json,
+        ) as InterviewStreamEvent.Evaluation
+        val summary = v12Evaluation.summaryFeedback
+        assertEquals(listOf(1), summary.pillarRationales?.fundamentals?.citedTurns)
+        assertEquals(1, summary.pillarRationales?.fundamentals?.turnQuotes?.size)
+        assertEquals("Làm chủ StateFlow", summary.citedStrengths.first().claim)
+        assertEquals(listOf(2), summary.citedImprovements.first().citedTurns)
+
+        val legacyNullEval = parseInterviewSseEvent(
+            type = "evaluation",
+            data = """{"overall_score":78,"rubric_breakdown":{"fundamentals":78,"project_depth":78,"communication":78},"summary_feedback":{"strengths":["Tốt"],"improvements":[],"recommended_topics":[],"pillar_rationales":null,"cited_strengths":null,"cited_improvements":null}}""",
+            json = json,
+        ) as InterviewStreamEvent.Evaluation
+        assertNull(legacyNullEval.summaryFeedback.pillarRationales)
+        assertTrue(legacyNullEval.summaryFeedback.citedStrengths.isEmpty())
+
+        val legacyNullTurn = parseInterviewSseEvent(
+            type = "turn_complete",
+            data = """{"turn_number":2,"next_question":"Tiếp theo?","turn_feedback":{"score_hint":"good","key_takeaway":"Rõ ràng","demonstrated_proof":null,"missing_mechanics":null,"reference_anchor":null}}""",
+            json = json,
+        ) as InterviewStreamEvent.TurnComplete
+        assertEquals(false, legacyNullTurn.turnFeedback?.hasDetailedFeedback)
+    }
 }

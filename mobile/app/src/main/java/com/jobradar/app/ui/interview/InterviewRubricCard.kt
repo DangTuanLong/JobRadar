@@ -30,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.R
+import com.jobradar.app.domain.model.PillarEvaluationDetail
 import com.jobradar.app.domain.model.RubricBreakdown
 import com.jobradar.app.domain.model.SummaryFeedback
 
@@ -41,6 +42,7 @@ fun InterviewRubricCard(
     summary: SummaryFeedback?,
     onPracticeAgain: () -> Unit,
     modifier: Modifier = Modifier,
+    onTurnChipClick: (Int) -> Unit = {},
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -89,28 +91,49 @@ fun InterviewRubricCard(
                 }
             }
 
+            val rationales = summary?.pillarRationales
             RubricPillarBar(
                 label = stringResource(R.string.interview_rubric_fundamentals),
                 score = rubric.fundamentals,
+                detail = rationales?.fundamentals,
+                onTurnChipClick = onTurnChipClick,
             )
             RubricPillarBar(
                 label = stringResource(R.string.interview_rubric_project_depth),
                 score = rubric.projectDepth,
+                detail = rationales?.projectDepth,
+                onTurnChipClick = onTurnChipClick,
             )
             RubricPillarBar(
                 label = stringResource(R.string.interview_rubric_communication),
                 score = rubric.communication,
+                detail = rationales?.communication,
+                onTurnChipClick = onTurnChipClick,
             )
 
             if (summary != null) {
                 HorizontalDivider()
-                if (summary.strengths.isNotEmpty()) {
+                if (summary.citedStrengths.isNotEmpty()) {
+                    CitedFeedbackSection(
+                        title = stringResource(R.string.interview_rubric_cited_strengths),
+                        items = summary.citedStrengths,
+                        isStrength = true,
+                        onTurnChipClick = onTurnChipClick,
+                    )
+                } else if (summary.strengths.isNotEmpty()) {
                     RubricBulletGroup(
                         title = stringResource(R.string.interview_rubric_strengths),
                         bullets = summary.strengths,
                     )
                 }
-                if (summary.improvements.isNotEmpty()) {
+                if (summary.citedImprovements.isNotEmpty()) {
+                    CitedFeedbackSection(
+                        title = stringResource(R.string.interview_rubric_cited_improvements),
+                        items = summary.citedImprovements,
+                        isStrength = false,
+                        onTurnChipClick = onTurnChipClick,
+                    )
+                } else if (summary.improvements.isNotEmpty()) {
                     RubricBulletGroup(
                         title = stringResource(R.string.interview_rubric_improvements),
                         bullets = summary.improvements,
@@ -167,6 +190,8 @@ fun InterviewRubricCard(
 private fun RubricPillarBar(
     label: String,
     score: Int,
+    detail: PillarEvaluationDetail? = null,
+    onTurnChipClick: (Int) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -188,6 +213,12 @@ private fun RubricPillarBar(
                 .height(8.dp)
                 .clip(RoundedCornerShape(4.dp)),
         )
+        if (detail != null && detail.hasDetails) {
+            RubricPillarRationaleBlock(
+                detail = detail,
+                onTurnChipClick = onTurnChipClick,
+            )
+        }
     }
 }
 

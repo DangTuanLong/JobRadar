@@ -318,4 +318,16 @@
     <string name="match_detail_tailor_jd_target">Mục tiêu JD: %1$s</string>
     <string name="match_detail_tailor_improvement_rationale">Lý do cải thiện: %1$s</string>
     <string name="match_detail_tailor_project_gap_rationale">Lý do phù hợp với công ty: %1$s</string>
+
+    <!-- Phase 7.6: Turn-Cited Mock Interview Feedback & Rubric UI -->
+    <string name="interview_turn_badge">Lượt #%1$d</string>
+    <string name="interview_feedback_demonstrated_label">Đã thể hiện đúng</string>
+    <string name="interview_feedback_missing_label">Cơ chế cần bổ sung</string>
+    <string name="interview_feedback_anchor_label">Căn cứ đối chiếu</string>
+    <string name="interview_rubric_cited_strengths">Điểm mạnh đã chứng minh</string>
+    <string name="interview_rubric_cited_improvements">Điểm cần khắc phục</string>
+    <string name="interview_rubric_show_quotes">Xem trích dẫn câu trả lời (%1$d)</string>
+    <string name="interview_rubric_hide_quotes">Ẩn trích dẫn câu trả lời</string>
+    <string name="interview_rubric_turn_chip_cd">Cuộn tới câu trả lời Lượt %1$d</string>
+    <string name="interview_rubric_context_prefix">Đối chiếu: %1$s</string>
 </resources>

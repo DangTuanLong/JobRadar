@@ -3,13 +3,16 @@ package com.jobradar.app.ui.interview
 import androidx.lifecycle.SavedStateHandle
 import com.jobradar.app.R
 import com.jobradar.app.core.network.AppResult
+import com.jobradar.app.domain.model.CitedFeedbackItem
 import com.jobradar.app.domain.model.InterviewInputMode
 import com.jobradar.app.domain.model.InterviewSession
 import com.jobradar.app.domain.model.InterviewSessionStatus
 import com.jobradar.app.domain.model.InterviewStreamEvent
 import com.jobradar.app.domain.model.InterviewTurn
 import com.jobradar.app.domain.model.InterviewTurnRole
+import com.jobradar.app.domain.model.PillarEvaluationDetail
 import com.jobradar.app.domain.model.RubricBreakdown
+import com.jobradar.app.domain.model.RubricPillarRationales
 import com.jobradar.app.domain.model.SummaryFeedback
 import com.jobradar.app.domain.model.TurnFeedback
 import com.jobradar.app.domain.model.TurnScoreHint
@@ -111,7 +114,12 @@ class InterviewViewModelTest {
                 turnNumber = 2,
                 nextQuestion = "Rất tốt! Bạn dùng Hilt thế nào?",
                 targetSkill = "Hilt",
-                turnFeedback = TurnFeedback(TurnScoreHint.GOOD, "Nắm vững viewModelScope"),
+                turnFeedback = TurnFeedback(
+                    scoreHint = TurnScoreHint.GOOD,
+                    keyTakeaway = "Nắm vững viewModelScope",
+                    demonstratedProof = "Dùng viewModelScope và StateFlow",
+                    referenceAnchor = "GitHub: JobRadar",
+                ),
                 isFinalTurn = false,
             ),
         )
@@ -123,6 +131,7 @@ class InterviewViewModelTest {
         assertEquals(2, afterTurn1.currentTurn)
         assertEquals("Hilt", afterTurn1.messages.last().targetSkill)
         assertEquals(TurnScoreHint.GOOD, afterTurn1.messages[1].turnFeedback?.scoreHint)
+        assertTrue(afterTurn1.messages[1].turnFeedback?.hasDetailedFeedback == true)
 
         // Final turn emits Evaluation + Done -> Completed with Rubric
         val finalStream = MutableSharedFlow<InterviewStreamEvent>()
@@ -146,9 +155,13 @@ class InterviewViewModelTest {
                 overallScore = 86,
                 rubricBreakdown = RubricBreakdown(fundamentals = 85, projectDepth = 88, communication = 84),
                 summaryFeedback = SummaryFeedback(
-                    strengths = listOf("Chắc Kotlin"),
-                    improvements = listOf("Đào sâu Testing"),
+                    strengths = listOf("[Lượt #1] Chắc Kotlin"),
+                    improvements = listOf("[Lượt #2] Đào sâu Testing"),
                     recommendedTopics = listOf("Turbine Flow Test"),
+                    pillarRationales = RubricPillarRationales(
+                        fundamentals = PillarEvaluationDetail(85, "[Lượt #1] Rõ Coroutines", listOf(1)),
+                    ),
+                    citedStrengths = listOf(CitedFeedbackItem("Làm chủ StateFlow", listOf(1))),
                 ),
             ),
         )
@@ -159,6 +172,8 @@ class InterviewViewModelTest {
         assertEquals(InterviewPhase.Completed, completed.phase)
         assertEquals(86, completed.overallScore)
         assertEquals(88, completed.rubricBreakdown?.projectDepth)
+        assertEquals(listOf(1), completed.summaryFeedback?.pillarRationales?.fundamentals?.citedTurns)
+        assertEquals(1, completed.summaryFeedback?.citedStrengths?.size)
     }
 
     @Test
@@ -260,30 +275,17 @@ class InterviewViewModelTest {
 
     companion object {
         private fun sampleSession(): InterviewSession = InterviewSession(
-            id = "sess-1",
-            userId = "user-1",
-            profileId = "prof-1",
-            matchId = "match-1",
-            jobPostingId = "jp-1",
-            companyName = "MoMo",
-            jobTitle = "Fresher Android",
-            status = InterviewSessionStatus.IN_PROGRESS,
-            totalTurns = 5,
-            currentTurn = 1,
-            focusAreas = listOf("Kotlin", "Hilt"),
-            overallScore = null,
-            rubricBreakdown = null,
-            summaryFeedback = null,
+            id = "sess-1", userId = "user-1", profileId = "prof-1", matchId = "match-1",
+            jobPostingId = "jp-1", companyName = "MoMo", jobTitle = "Fresher Android",
+            status = InterviewSessionStatus.IN_PROGRESS, totalTurns = 5, currentTurn = 1,
+            focusAreas = listOf("Kotlin", "Hilt"), overallScore = null,
+            rubricBreakdown = null, summaryFeedback = null,
             turns = listOf(
                 InterviewTurn(
-                    id = "turn-1",
-                    sessionId = "sess-1",
-                    turnNumber = 1,
+                    id = "turn-1", sessionId = "sess-1", turnNumber = 1,
                     role = InterviewTurnRole.INTERVIEWER,
                     content = "Trong dự án JobRadar, bạn quản lý state bằng StateFlow như thế nào?",
-                    targetSkill = "Kotlin",
-                    turnFeedback = null,
-                    createdAt = null,
+                    targetSkill = "Kotlin", turnFeedback = null, createdAt = null,
                 ),
             ),
         )

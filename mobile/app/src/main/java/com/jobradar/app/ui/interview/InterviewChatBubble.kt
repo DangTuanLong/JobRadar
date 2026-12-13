@@ -1,5 +1,6 @@
 package com.jobradar.app.ui.interview
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +34,7 @@ import com.jobradar.app.domain.model.TurnScoreHint
 fun InterviewChatBubble(
     message: InterviewMessageItem,
     modifier: Modifier = Modifier,
+    isHighlighted: Boolean = false,
 ) {
     val isCandidate = message.role == InterviewTurnRole.CANDIDATE
     val alignment = if (isCandidate) Alignment.End else Alignment.Start
@@ -79,6 +81,19 @@ fun InterviewChatBubble(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (isCandidate && message.turnNumber > 0) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                ) {
+                    Text(
+                        text = stringResource(R.string.interview_turn_badge, message.turnNumber),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             if (!isCandidate && !message.targetSkill.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -98,6 +113,7 @@ fun InterviewChatBubble(
             shape = bubbleShape,
             color = containerColor,
             contentColor = contentColor,
+            border = if (isHighlighted) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
             modifier = Modifier.widthIn(max = 310.dp),
         ) {
             Column(
@@ -130,7 +146,7 @@ fun InterviewChatBubble(
         }
 
         val feedback = message.turnFeedback
-        if (isCandidate && feedback != null && feedback.keyTakeaway.isNotBlank()) {
+        if (isCandidate && feedback != null && (feedback.keyTakeaway.isNotBlank() || feedback.hasDetailedFeedback)) {
             TurnFeedbackPill(feedback = feedback)
         }
     }
@@ -182,18 +198,22 @@ private fun TurnFeedbackPill(
                     .padding(top = 2.dp)
                     .size(14.dp),
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = stringResource(labelRes),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = tintColor,
                 )
-                Text(
-                    text = feedback.keyTakeaway,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tintColor,
-                )
+                if (feedback.hasDetailedFeedback) {
+                    TurnFeedbackDetailRows(feedback = feedback, tintColor = tintColor)
+                } else {
+                    Text(
+                        text = feedback.keyTakeaway,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tintColor,
+                    )
+                }
             }
         }
     }
