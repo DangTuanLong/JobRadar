@@ -8,6 +8,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .explainability_metrics import build_explainability_audit_markdown
+
 CSV_FIELDNAMES: tuple[str, ...] = (
     "schema_version",
     "cv_id",
@@ -48,6 +50,15 @@ CSV_FIELDNAMES: tuple[str, ...] = (
     "dense_web_evidence_ratio",
     "hybrid_web_evidence_ratio",
     "full_web_evidence_ratio",
+    "dense_citation_coverage_rate",
+    "hybrid_citation_coverage_rate",
+    "full_citation_coverage_rate",
+    "dense_evidence_faithfulness_rate",
+    "hybrid_evidence_faithfulness_rate",
+    "full_evidence_faithfulness_rate",
+    "dense_specificity_pass_rate",
+    "hybrid_specificity_pass_rate",
+    "full_specificity_pass_rate",
     "dense_top1_company",
     "dense_top1_score",
     "hybrid_top1_company",
@@ -203,7 +214,8 @@ def _build_markdown_report(run_result: Mapping[str, Any]) -> str:
             f"`avg_rank_delta` = {s['mean_rank_delta']:.2f}"
         ),
         "",
-        "## 4. Kết quả Chi tiết Từng Hồ sơ CV",
+        *build_explainability_audit_markdown(s, records),
+        "## 5. Kết quả Chi tiết Từng Hồ sơ CV",
         "",
         (
             "| CV ID | Bậc | Status | P@5 (D -> H -> F) | MRR@5 (D -> H -> F) | "

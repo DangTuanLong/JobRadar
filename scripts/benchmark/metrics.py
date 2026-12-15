@@ -18,6 +18,12 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .aggregation import aggregate_experiment_metrics
+from .explainability_metrics import (
+    citation_coverage_rate,
+    evaluate_explainability_at_k,
+    evidence_faithfulness_rate,
+    specificity_pass_rate,
+)
 
 LEVEL_ORDER: tuple[str, ...] = ("intern", "fresher", "junior", "mid", "senior")
 _LEVEL_INDEX: dict[str, int] = {lvl: idx for idx, lvl in enumerate(LEVEL_ORDER)}
@@ -25,6 +31,9 @@ _LEVEL_INDEX: dict[str, int] = {lvl: idx for idx, lvl in enumerate(LEVEL_ORDER)}
 __all__ = [
     "LEVEL_ORDER",
     "aggregate_experiment_metrics",
+    "citation_coverage_rate",
+    "evaluate_explainability_at_k",
+    "evidence_faithfulness_rate",
     "graded_relevance",
     "has_role_keyword_match",
     "is_level_compatible",
@@ -33,6 +42,7 @@ __all__ = [
     "ndcg_at_k",
     "precision_at_k",
     "rank_shift_metrics",
+    "specificity_pass_rate",
     "web_evidence_coverage_at_k",
 ]
 

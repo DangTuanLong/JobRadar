@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .dataset import BenchmarkCvSpec
+from .explainability_metrics import evaluate_explainability_at_k
 from .metrics import (
     mrr_at_k,
     ndcg_at_k,
@@ -19,7 +20,7 @@ from .metrics import (
 
 logger = logging.getLogger("benchmark.helpers")
 
-CHECKPOINT_SCHEMA_VERSION = "3way"
+CHECKPOINT_SCHEMA_VERSION = "3way_v2"
 
 
 class DryRunMatchRepository:
@@ -44,7 +45,9 @@ class DryRunMatchRepository:
 
 def _is_three_way_record(record: Mapping[str, Any]) -> bool:
     return record.get("schema_version") == CHECKPOINT_SCHEMA_VERSION or (
-        "hybrid_ndcg_at_5" in record and "dense_ndcg_at_5" in record
+        "hybrid_ndcg_at_5" in record
+        and "dense_ndcg_at_5" in record
+        and "full_citation_coverage_rate" in record
     )
 
 
@@ -102,6 +105,14 @@ def join_candidate_metadata(state: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "company_name": meta.get("company_name", "Unknown"),
                 "job_title": meta.get("job_title", ""),
                 "job_level": meta.get("job_level", ""),
+                "required_skills": meta.get("required_skills") or [],
+                "nice_to_have_skills": meta.get("nice_to_have_skills") or [],
+                "job_description": meta.get("job_description") or meta.get("description") or "",
+                "company_tech_stack": (
+                    meta.get("company_tech_stack") or meta.get("tech_stack") or []
+                ),
+                "company_website": meta.get("company_website") or meta.get("website") or "",
+                "source_url": meta.get("source_url") or "",
                 **match,
             }
         )
@@ -121,10 +132,15 @@ def build_cv_record(
     new_github_skills: int,
     latencies: Mapping[str, float],
     pdf_links: Sequence[str],
+    base_profile: Mapping[str, Any] | None = None,
+    full_profile: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble standardized per-CV 3-way metrics (Dense-Only vs Hybrid RRF vs JobRadar Full)."""
     dense_vs_hybrid = rank_shift_metrics(dense_matches, hybrid_matches, k=5)
     dense_vs_full = rank_shift_metrics(dense_matches, full_matches, k=5)
+    dense_exp = evaluate_explainability_at_k(dense_matches, candidate_profile=base_profile, k=5)
+    hybrid_exp = evaluate_explainability_at_k(hybrid_matches, candidate_profile=base_profile, k=5)
+    full_exp = evaluate_explainability_at_k(full_matches, candidate_profile=full_profile, k=5)
     dense_top1 = dense_matches[0] if dense_matches else {}
     hybrid_top1 = hybrid_matches[0] if hybrid_matches else {}
     full_top1 = full_matches[0] if full_matches else {}
@@ -197,6 +213,15 @@ def build_cv_record(
         "dense_web_evidence_ratio": web_evidence_coverage_at_k(dense_matches, k=5),
         "hybrid_web_evidence_ratio": web_evidence_coverage_at_k(hybrid_matches, k=5),
         "full_web_evidence_ratio": web_evidence_coverage_at_k(full_matches, k=5),
+        "dense_citation_coverage_rate": dense_exp["citation_coverage_rate"],
+        "hybrid_citation_coverage_rate": hybrid_exp["citation_coverage_rate"],
+        "full_citation_coverage_rate": full_exp["citation_coverage_rate"],
+        "dense_evidence_faithfulness_rate": dense_exp["evidence_faithfulness_rate"],
+        "hybrid_evidence_faithfulness_rate": hybrid_exp["evidence_faithfulness_rate"],
+        "full_evidence_faithfulness_rate": full_exp["evidence_faithfulness_rate"],
+        "dense_specificity_pass_rate": dense_exp["specificity_pass_rate"],
+        "hybrid_specificity_pass_rate": hybrid_exp["specificity_pass_rate"],
+        "full_specificity_pass_rate": full_exp["specificity_pass_rate"],
         "dense_top1_company": str(dense_top1.get("company_name") or ""),
         "dense_top1_score": int(dense_top1.get("match_score") or 0),
         "hybrid_top1_company": str(hybrid_top1.get("company_name") or ""),

@@ -110,12 +110,22 @@ async def run_benchmark(
     else:
         ext_name, match_name = "offline-simulated", "offline-simulated"
 
+    summary = aggregate_experiment_metrics(records)
+    if summary.get("completed_cvs", 0) > 0:
+        logger.info(
+            "Explainability Audit (Full Top-5): Citation=%.1f%% | Faithfulness=%.1f%% | "
+            "Specificity=%.1f%%",
+            summary.get("full_citation_coverage_rate", 0.0) * 100,
+            summary.get("full_evidence_faithfulness_rate", 0.0) * 100,
+            summary.get("full_specificity_pass_rate", 0.0) * 100,
+        )
+
     return {
         "timestamp_utc": datetime.now(tz=UTC).isoformat(),
         "mode": mode,
         "backend_dir": str(BACKEND_DIR),
         "extraction_model": ext_name,
         "matching_model": match_name,
-        "summary": aggregate_experiment_metrics(records),
+        "summary": summary,
         "records": records,
     }

@@ -11,6 +11,9 @@ import pytest
 from .dataset import BENCHMARK_DATASET, generate_cv_pdf
 from .metrics import (
     aggregate_experiment_metrics,
+    citation_coverage_rate,
+    evaluate_explainability_at_k,
+    evidence_faithfulness_rate,
     graded_relevance,
     has_role_keyword_match,
     is_level_compatible,
@@ -18,6 +21,7 @@ from .metrics import (
     ndcg_at_k,
     precision_at_k,
     rank_shift_metrics,
+    specificity_pass_rate,
     web_evidence_coverage_at_k,
 )
 from .report_generator import generate_benchmark_reports
@@ -115,43 +119,20 @@ def test_mrr_at_k_and_rank_shift_metrics() -> None:
 def test_aggregate_experiment_metrics_3way_and_failed_resilience() -> None:
     records = [
         {
-            "cv_id": "cv_1",
-            "status": "completed",
-            "dense_precision_at_5": 0.4,
-            "hybrid_precision_at_5": 0.6,
-            "full_precision_at_5": 0.8,
-            "dense_mrr_at_5": 0.5,
-            "hybrid_mrr_at_5": 1.0,
-            "full_mrr_at_5": 1.0,
-            "dense_ndcg_at_5": 0.4,
-            "hybrid_ndcg_at_5": 0.65,
-            "full_ndcg_at_5": 0.85,
-            "dense_top1_score": 68,
-            "hybrid_top1_score": 76,
-            "full_top1_score": 88,
-            "dense_web_evidence_ratio": 0.0,
-            "hybrid_web_evidence_ratio": 0.0,
-            "full_web_evidence_ratio": 1.0,
-            "cv_total_skills": 4,
-            "full_total_skills": 6,
-            "github_verified_skills": 4,
-            "new_github_skills": 2,
-            "dense_vs_hybrid_jaccard": 0.6,
-            "dense_vs_hybrid_new_top5": 2,
-            "dense_vs_hybrid_rank_delta": 1.0,
-            "top5_jaccard": 0.4286,
-            "new_companies_in_top5": 2,
-            "avg_rank_delta": 1.2,
-            "extraction_s": 2.0,
-            "enrichment_s": 1.5,
-            "dense_embed_s": 0.3,
-            "dense_match_s": 3.0,
-            "dense_total_s": 5.3,
-            "hybrid_match_s": 3.2,
-            "hybrid_total_s": 5.5,
-            "full_embed_s": 0.4,
-            "full_match_s": 5.0,
-            "full_total_s": 8.9,
+            "cv_id": "cv_1", "status": "completed",
+            "dense_precision_at_5": 0.4, "hybrid_precision_at_5": 0.6, "full_precision_at_5": 0.8,
+            "dense_mrr_at_5": 0.5, "hybrid_mrr_at_5": 1.0, "full_mrr_at_5": 1.0,
+            "dense_ndcg_at_5": 0.4, "hybrid_ndcg_at_5": 0.65, "full_ndcg_at_5": 0.85,
+            "dense_top1_score": 68, "hybrid_top1_score": 76, "full_top1_score": 88,
+            "dense_web_evidence_ratio": 0.0, "hybrid_web_evidence_ratio": 0.0,
+            "full_web_evidence_ratio": 1.0, "cv_total_skills": 4, "full_total_skills": 6,
+            "github_verified_skills": 4, "new_github_skills": 2,
+            "dense_vs_hybrid_jaccard": 0.6, "dense_vs_hybrid_new_top5": 2,
+            "dense_vs_hybrid_rank_delta": 1.0, "top5_jaccard": 0.4286,
+            "new_companies_in_top5": 2, "avg_rank_delta": 1.2,
+            "extraction_s": 2.0, "enrichment_s": 1.5, "dense_embed_s": 0.3,
+            "dense_match_s": 3.0, "dense_total_s": 5.3, "hybrid_match_s": 3.2,
+            "hybrid_total_s": 5.5, "full_embed_s": 0.4, "full_match_s": 5.0, "full_total_s": 8.9,
         },
         {"cv_id": "cv_2", "status": "failed", "error": "rate_limit"},
     ]
@@ -214,7 +195,91 @@ async def test_offline_3way_runner_resume_skips_legacy_and_writes_reports(tmp_pa
     with csv_path.open("r", encoding="utf-8-sig") as handle:
         rows = list(csv.DictReader(handle))
     assert len(rows) == 4
-    assert "hybrid_ndcg_at_5" in rows[0] and "dense_ndcg_at_5" in rows[0]
+    assert "hybrid_ndcg_at_5" in rows[0] and "full_citation_coverage_rate" in rows[0]
     md_text = md_path.read_text(encoding="utf-8")
-    for label in ("Dense-Only", "Hybrid RRF", "JobRadar Full", "NDCG@5"):
+    for label in ("Dense-Only", "Hybrid RRF", "JobRadar Full", "NDCG@5", "Explainability Audit"):
         assert label in md_text
+
+
+def test_explainability_metrics_grounded_vs_missing_and_vague() -> None:
+    profile = {
+        "profile_summary": "Android Engineer using Kotlin and Jetpack Compose.",
+        "skills": [{"name": "Kotlin"}, {"name": "Jetpack Compose"}],
+        "enrichment_summary": {"github_repos": [{
+            "name": "FoodieNow", "html_url": "https://github.com/dev/FoodieNow",
+            "language": "Kotlin", "stars": 12, "description": "Kotlin & Jetpack Compose app.",
+        }]},
+    }
+    perfect = {
+        "company_name": "VNG", "required_skills": ["Kotlin", "Docker"],
+        "matched_skills": ["Kotlin"], "missing_skills": ["Docker"],
+        "explanation_details": {
+            "pillar_explanations": {
+                "skills": {
+                    "score": 88, "positive_factors": "Thành thạo Kotlin qua repo FoodieNow.",
+                    "limiting_factors": "Thiếu kinh nghiệm triển khai Docker production.",
+                    "source_tags": ["GitHub: FoodieNow", "JD: Yêu cầu bắt buộc"],
+                },
+                "experience": {
+                    "score": 80, "positive_factors": "Phát triển Android thực tế bằng Kotlin.",
+                    "source_tags": ["GitHub: FoodieNow"],
+                },
+                "projects": {
+                    "score": 90, "positive_factors": "Repo FoodieNow đạt 12 sao Clean Architecture.",
+                    "source_tags": ["GitHub: FoodieNow"],
+                },
+            },
+            "skill_assessments": [
+                {
+                    "skill_name": "Kotlin", "status": "matched", "candidate_source_type": "github",
+                    "candidate_source_label": "GitHub: FoodieNow",
+                    "candidate_source_url": "https://github.com/dev/FoodieNow",
+                    "candidate_proof": "Ngôn ngữ chính của repo FoodieNow (12★).",
+                    "company_source_type": "jd_required",
+                    "company_source_label": "JD: Yêu cầu bắt buộc",
+                    "company_requirement_proof": "JD yêu cầu bắt buộc thành thạo Kotlin.",
+                    "fit_rationale": "Khớp trực tiếp Kotlin với repo FoodieNow.",
+                },
+                {
+                    "skill_name": "Docker", "status": "missing", "candidate_source_type": "none",
+                    "candidate_proof": "Chưa có bằng chứng Docker trong CV/GitHub.",
+                    "company_source_type": "jd_required",
+                    "company_source_label": "JD: Yêu cầu bắt buộc",
+                    "company_requirement_proof": "JD yêu cầu đóng gói container Docker.",
+                    "fit_rationale": "Thiếu kỹ năng Docker so với yêu cầu JD.",
+                },
+            ],
+            "key_claims": [{
+                "claim": "Chứng minh năng lực Kotlin qua dự án FoodieNow (12 sao).",
+                "candidate_cite": "GitHub: FoodieNow", "company_cite": "JD: Yêu cầu bắt buộc",
+            }],
+        },
+    }
+    assert evaluate_explainability_at_k([perfect], candidate_profile=profile, k=5) == {
+        "citation_coverage_rate": 1.0, "evidence_faithfulness_rate": 1.0,
+        "specificity_pass_rate": 1.0,
+    }
+    flawed = {
+        "company_name": "VNG", "required_skills": ["Kotlin", "Docker"],
+        "matched_skills": ["Kotlin"], "missing_skills": ["Docker"],
+        "explanation_details": {
+            "pillar_explanations": {
+                "skills": {"score": 70, "positive_factors": "Ứng viên khá tốt và rất phù hợp.",
+                           "source_tags": ["GitHub: FakeRepo999"]},
+                "experience": {"score": 60, "positive_factors": "", "source_tags": []},
+                "projects": {"score": 60, "positive_factors": "", "source_tags": []},
+            },
+            "skill_assessments": [{
+                "skill_name": "Kotlin", "status": "matched", "candidate_source_type": "github",
+                "candidate_source_label": "GitHub: FakeRepo999", "candidate_proof": "Khá ổn.",
+                "company_source_label": "", "company_requirement_proof": "",
+                "fit_rationale": "Kỹ năng tốt, rất phù hợp.",
+            }],
+        },
+    }
+    assert citation_coverage_rate([flawed], k=5) == 0.2
+    assert evidence_faithfulness_rate([flawed], candidate_profile=profile, k=5) == 0.0
+    assert specificity_pass_rate([flawed], candidate_profile=profile, k=5) == 0.0
+    legacy = {"matched_skills": ["Kotlin"], "reasoning": "Ứng viên khá tốt, rất phù hợp."}
+    assert citation_coverage_rate([legacy], k=5) == 0.0
+    assert specificity_pass_rate([legacy], candidate_profile=profile, k=5) == 0.0

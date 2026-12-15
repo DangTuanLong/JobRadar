@@ -6,6 +6,8 @@ import statistics
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .explainability_metrics import aggregate_explainability_metrics
+
 
 def _mean(values: Sequence[float]) -> float:
     return round(float(statistics.mean(values)), 4) if values else 0.0
@@ -142,4 +144,5 @@ def aggregate_experiment_metrics(records: Sequence[Mapping[str, Any]]) -> dict[s
             "full_match": _median(_metric_vals(completed, "full_match_s")),
             "full_total": _median(full_total_s),
         },
+        **aggregate_explainability_metrics(completed),
     }

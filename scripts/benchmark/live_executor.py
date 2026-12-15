@@ -67,7 +67,10 @@ async def run_single_cv_live(
     from app.agents.matching_graph import build_matching_graph
     from app.core.config import settings
     from app.core.constants import EMBEDDING_TASK_QUERY, MIME_PDF
-    from app.db.repositories.match_repository import MatchRepository, build_hybrid_query_text
+    from app.db.repositories.match_repository import (
+        MatchRepository,
+        build_hybrid_query_text,
+    )
     from app.schemas.profile import EnrichmentSummary, ExternalLinks, SkillItem
     from app.services.cv_parser_service import extract_pdf_links_sync, parse_cv_document
     from app.services.embedding_service import (
@@ -197,6 +200,8 @@ async def run_single_cv_live(
                 "full_match_s": full_match_s,
             },
             pdf_links=pdf_links,
+            base_profile=base_payload,
+            full_profile=full_payload,
         )
     finally:
         settings.GEMINI_MODEL_EXTRACTION = orig_extract
