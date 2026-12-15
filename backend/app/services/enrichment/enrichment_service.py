@@ -8,7 +8,11 @@ from dataclasses import dataclass
 
 import httpx
 
-from app.core.constants import ENRICHMENT_SOURCE_TIMEOUT_SECONDS, VerificationSource
+from app.core.constants import (
+    ENRICHMENT_SOURCE_TIMEOUT_SECONDS,
+    GITHUB_STORED_README_EXCERPT_CHARS,
+    VerificationSource,
+)
 from app.core.logging import get_logger
 from app.schemas.profile import (
     CandidateProfileExtracted,
@@ -21,6 +25,7 @@ from app.schemas.profile import (
 from app.services.enrichment.cache import TTLCache
 from app.services.enrichment.github_client import GitHubEnrichmentData, fetch_github_enrichment
 from app.services.enrichment.jina_client import JinaEnrichmentData, fetch_jina_portfolio
+from app.services.enrichment.repo_inspector import extract_tech_focused_readme_excerpt
 from app.services.enrichment.skill_provenance import (
     CANONICAL_SKILLS as _CANONICAL_SKILLS,
 )
@@ -54,10 +59,12 @@ class EnrichedProfileResult:
 
 
 def compact_github_repos(repos: Sequence[GitHubRepoSummary]) -> list[GitHubRepoSummary]:
-    """Return copies with whitespace-collapsed, length-capped readme_excerpt."""
+    """Return copies with tech-focused, length-capped readme_excerpt."""
     result: list[GitHubRepoSummary] = []
     for repo in repos:
-        trimmed = truncate_text(clean_markdown(repo.readme_excerpt), 400) or None
+        trimmed = extract_tech_focused_readme_excerpt(
+            repo.readme_excerpt, max_chars=GITHUB_STORED_README_EXCERPT_CHARS
+        )
         result.append(repo.model_copy(update={"readme_excerpt": trimmed}))
     return result
 
@@ -166,12 +173,8 @@ def cross_verify_skills(
         rationale = ensure_specific_level_rationale(skill, deduped_evidence, known_terms)
         updated_skills.append(
             SkillItem(
-                name=skill.name,
-                category=skill.category,
-                level=skill.level,
-                verified_by=verified_by,
-                level_rationale=rationale,
-                evidence_items=deduped_evidence,
+                name=skill.name, category=skill.category, level=skill.level,
+                verified_by=verified_by, level_rationale=rationale, evidence_items=deduped_evidence,
             )
         )
 
@@ -217,43 +220,44 @@ async def enrich_profile(
     """Enrich an extracted profile concurrently from GitHub and Portfolio URLs."""
     github_url = profile.external_links.github
     portfolio_url = profile.external_links.portfolio
+    extra_github_urls = [
+        *profile.external_links.other,
+        *(
+            ev.source_url
+            for skill in profile.skills
+            for ev in skill.evidence_items
+            if ev.source_url
+        ),
+    ]
 
     github_task = _run_with_timeout(
         "github",
         fetch_github_enrichment(
-            github_url,
-            cache=cache,
-            http_client=http_client,
-            timeout_seconds=timeout_seconds,
+            github_url, extra_github_urls=extra_github_urls,
+            cache=cache, http_client=http_client, timeout_seconds=timeout_seconds,
         ),
         timeout_seconds,
     )
     portfolio_task = _run_with_timeout(
         "portfolio",
         fetch_jina_portfolio(
-            portfolio_url,
-            cache=cache,
-            http_client=http_client,
-            timeout_seconds=timeout_seconds,
+            portfolio_url, cache=cache, http_client=http_client, timeout_seconds=timeout_seconds,
         ),
         timeout_seconds,
     )
-
     github_raw, portfolio_raw = await asyncio.gather(
-        github_task,
-        portfolio_task,
-        return_exceptions=True,
+        github_task, portfolio_task, return_exceptions=True
     )
-
-    if isinstance(github_raw, BaseException):
-        github_data = GitHubEnrichmentData(status="failed", error=str(github_raw))
-    else:
-        github_data = github_raw  # type: ignore[assignment]
-
-    if isinstance(portfolio_raw, BaseException):
-        portfolio_data = JinaEnrichmentData(status="failed", error=str(portfolio_raw))
-    else:
-        portfolio_data = portfolio_raw  # type: ignore[assignment]
+    github_data: GitHubEnrichmentData = (
+        GitHubEnrichmentData(status="failed", error=str(github_raw))
+        if isinstance(github_raw, BaseException)
+        else github_raw  # type: ignore[assignment]
+    )
+    portfolio_data: JinaEnrichmentData = (
+        JinaEnrichmentData(status="failed", error=str(portfolio_raw))
+        if isinstance(portfolio_raw, BaseException)
+        else portfolio_raw  # type: ignore[assignment]
+    )
 
     verified_skills = cross_verify_skills(profile.skills, github_data, portfolio_data)
     enriched_profile = profile.model_copy(update={"skills": verified_skills})

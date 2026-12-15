@@ -23,7 +23,7 @@ MATCHING_PROMPT_VERSION = "v1.2.0"
 
 _MAX_DESCRIPTION_CHARS = 500
 _MAX_EXPERIENCES_IN_PROMPT = 6
-_ANCHOR_EXCERPT_CHARS = 150
+_ANCHOR_EXCERPT_CHARS = 300
 
 MATCHING_SYSTEM_INSTRUCTION = f"""You are a senior IT technical recruiter and career advisor.
 Your job is to evaluate how well a candidate matches each retrieved IT job posting and produce

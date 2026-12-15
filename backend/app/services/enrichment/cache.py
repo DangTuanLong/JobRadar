@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import time
 from collections import OrderedDict
+from collections.abc import Sequence
 from typing import Any
 
 from app.core.constants import ENRICHMENT_CACHE_MAXSIZE, ENRICHMENT_CACHE_TTL_SECONDS
@@ -61,9 +62,18 @@ class TTLCache:
         return len(self._store)
 
 
-def make_github_cache_key(username: str) -> str:
-    """Build normalized cache key for a GitHub user."""
-    return f"github:{username.strip().lower()}"
+def make_github_cache_key(
+    username: str | None,
+    pinned_repos: Sequence[tuple[str, str]] = (),
+) -> str:
+    """Build normalized cache key for a GitHub profile or CV-pinned repo list."""
+    if pinned_repos:
+        slugs = sorted(
+            {f"{owner.strip().lower()}/{repo.strip().lower()}" for owner, repo in pinned_repos}
+        )
+        return f"github:pinned:{','.join(slugs)}"
+    clean_user = (username or "").strip().lower()
+    return f"github:{clean_user}"
 
 
 def make_jina_cache_key(normalized_url: str) -> str:
