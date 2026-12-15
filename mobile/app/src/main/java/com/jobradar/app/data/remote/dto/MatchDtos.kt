@@ -1,11 +1,14 @@
 package com.jobradar.app.data.remote.dto
 
+import com.jobradar.app.domain.model.CandidateSourceType
 import com.jobradar.app.domain.model.MatchExplanationDetails
 import com.jobradar.app.domain.model.MatchResult
 import com.jobradar.app.domain.model.ScoreBreakdown
+import com.jobradar.app.domain.model.SkillMatchStatus
 import com.jobradar.app.domain.model.WebEvidence
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 /**
  * Wire DTOs matching Backend `MatchResultResponse` (`backend/app/schemas/match.py`).
@@ -61,26 +64,54 @@ fun WebEvidenceDto.toDomain(): WebEvidence = WebEvidence(
     snippet = snippet,
 )
 
-fun MatchResultDto.toDomain(): MatchResult = MatchResult(
-    id = id,
-    jobId = jobId,
-    profileId = profileId,
-    companyId = companyId,
-    jobPostingId = jobPostingId,
-    companyName = companyName,
-    companyWebsite = companyWebsite,
-    companyLocation = companyLocation,
-    companyIndustry = companyIndustry,
-    companySizeRange = companySizeRange,
-    jobTitle = jobTitle,
-    jobLevel = jobLevel,
-    jobSourceUrl = jobSourceUrl,
-    matchScore = matchScore.coerceIn(0, 100),
-    scoreBreakdown = scoreBreakdown.toDomain(),
-    matchedSkills = matchedSkills,
-    missingSkills = missingSkills,
-    reasoning = reasoning,
-    webEvidence = webEvidence.map { it.toDomain() },
-    createdAt = createdAt,
-    explanationDetails = explanationDetails?.toDomain() ?: MatchExplanationDetails(),
-)
+fun MatchResultDto.toDomain(): MatchResult {
+    val rawDetails = explanationDetails?.toDomain() ?: MatchExplanationDetails()
+    val reconciledAssessments = rawDetails.skillAssessments.map { item ->
+        if (item.status == SkillMatchStatus.MATCHED && item.candidateSourceType == CandidateSourceType.NONE) {
+            val cleanRationale = if (item.fitRationale.contains("Chưa có bằng chứng", ignoreCase = true)) {
+                "Hồ sơ chưa có bằng chứng triển khai ${item.skillName} so với yêu cầu ${item.companySourceLabel}."
+            } else {
+                item.fitRationale
+            }
+            item.copy(status = SkillMatchStatus.MISSING, fitRationale = cleanRationale)
+        } else {
+            item
+        }
+    }
+    val unverifiedKeys = reconciledAssessments
+        .filter { it.status == SkillMatchStatus.MISSING || it.candidateSourceType == CandidateSourceType.NONE }
+        .map { it.skillName.trim().lowercase(Locale.ROOT) }
+        .toSet()
+    val reconciledMatched = matchedSkills.filterNot { it.trim().lowercase(Locale.ROOT) in unverifiedKeys }
+    val existingMissingKeys = missingSkills.map { it.trim().lowercase(Locale.ROOT) }.toMutableSet()
+    val reconciledMissing = missingSkills.toMutableList()
+    matchedSkills.forEach { skill ->
+        val key = skill.trim().lowercase(Locale.ROOT)
+        if (key in unverifiedKeys && existingMissingKeys.add(key)) {
+            reconciledMissing.add(skill)
+        }
+    }
+    return MatchResult(
+        id = id,
+        jobId = jobId,
+        profileId = profileId,
+        companyId = companyId,
+        jobPostingId = jobPostingId,
+        companyName = companyName,
+        companyWebsite = companyWebsite,
+        companyLocation = companyLocation,
+        companyIndustry = companyIndustry,
+        companySizeRange = companySizeRange,
+        jobTitle = jobTitle,
+        jobLevel = jobLevel,
+        jobSourceUrl = jobSourceUrl,
+        matchScore = matchScore.coerceIn(0, 100),
+        scoreBreakdown = scoreBreakdown.toDomain(),
+        matchedSkills = reconciledMatched,
+        missingSkills = reconciledMissing,
+        reasoning = reasoning,
+        webEvidence = webEvidence.map { it.toDomain() },
+        createdAt = createdAt,
+        explanationDetails = rawDetails.copy(skillAssessments = reconciledAssessments),
+    )
+}

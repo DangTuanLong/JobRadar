@@ -10,6 +10,7 @@ from app.agents.citation_lookup import (
     as_cand_type,
     as_comp_type,
     build_profile_skill_map,
+    find_anchor_mentioning,
     lookup_candidate_evidence,
     lookup_company_evidence,
     normalize_cite,
@@ -57,11 +58,12 @@ def _verify_single_skill(
         raw.company_requirement_proof if raw else "",
         lambda: lookup_company_evidence(skill_name, job, inv),
     )
+    effective_status: SkillMatchStatus = status
     if status == "missing":
         c_type: CandidateSourceType = "none"
         c_lbl, c_url, c_anc, c_ok = MISSING_CANDIDATE_LABEL, None, None, True
         c_proof = (normalize_text(raw.candidate_proof) if raw else "") or (
-            f"Chưa tìm thấy bằng chứng triển khai {skill_name} trong CV hoặc GitHub công khai."
+            f"Chưa ghi nhận bằng chứng triển khai {skill_name} trong CV hoặc GitHub công khai."
         )
     else:
         c_raw, c_lbl, c_url, c_proof, c_anc, c_ok = resolve_cited_side(
@@ -74,20 +76,37 @@ def _verify_single_skill(
             lambda: lookup_candidate_evidence(skill_name, profile_map, inv),
         )
         c_type = "none" if c_raw == "none" else as_cand_type(c_raw)
+        has_profile_proof = (
+            canonicalize_skill_key(skill_name) in profile_map
+            or skill_name.strip().lower() in profile_map
+            or find_anchor_mentioning(inv.by_side("candidate"), skill_name) is not None
+        )
+        if (
+            c_type == "none"
+            or c_lbl == MISSING_CANDIDATE_LABEL
+            or (not c_ok and not has_profile_proof)
+        ):
+            effective_status = "missing"
+            c_type, c_lbl, c_url, c_anc, c_ok = "none", MISSING_CANDIDATE_LABEL, None, None, True
+            c_proof = (
+                f"Chưa ghi nhận bằng chứng triển khai {skill_name} trong CV hoặc GitHub công khai."
+            )
 
-    raw_fit = normalize_text(raw.fit_rationale) if raw else ""
+    raw_fit = (
+        "" if effective_status != status else (normalize_text(raw.fit_rationale) if raw else "")
+    )
     if not raw_fit:
         short_p = truncate_text(c_proof, 85)
         raw_fit = (
             f"Ứng viên đã thực hành {skill_name} tại {c_lbl} ({short_p}), đáp ứng {j_lbl}."
-            if status == "matched"
+            if effective_status == "matched"
             else f"{company} cần {skill_name} ({j_lbl}) nhưng hồ sơ chưa có dự án kiểm chứng."
         )
-    anc = c_anc if (status == "matched" and c_anc is not None) else j_anc
+    anc = c_anc if (effective_status == "matched" and c_anc is not None) else j_anc
     fit = enrich_vague_rationale(raw_fit, anc, known_tech_terms=terms).text
     return SkillAssessmentItem(
         skill_name=skill_name,
-        status=status,
+        status=effective_status,
         candidate_source_type=c_type,
         candidate_source_label=c_lbl,
         candidate_source_url=c_url,
@@ -99,6 +118,33 @@ def _verify_single_skill(
         fit_rationale=fit,
         grounding_verified=bool(c_ok and j_ok),
     )
+
+
+def reconcile_verified_skill_lists(
+    assessments: Sequence[SkillAssessmentItem],
+    matched_skills: Sequence[str],
+    missing_skills: Sequence[str],
+) -> tuple[list[str], list[str]]:
+    """Move any unverified matched skill downgraded to missing out of matched_skills."""
+    missing_keys = {
+        canonicalize_skill_key(a.skill_name)
+        for a in assessments
+        if a.status == "missing" or a.candidate_source_type == "none"
+    }
+    if not missing_keys:
+        return list(matched_skills), list(missing_skills)
+    verified_matched: list[str] = []
+    verified_missing: list[str] = list(missing_skills)
+    seen_missing = {canonicalize_skill_key(s) for s in verified_missing}
+    for skill in matched_skills:
+        key = canonicalize_skill_key(skill)
+        if key in missing_keys:
+            if key not in seen_missing:
+                seen_missing.add(key)
+                verified_missing.append(skill)
+        else:
+            verified_matched.append(skill)
+    return verified_matched, verified_missing
 
 
 def _build_pillars(
@@ -186,8 +232,11 @@ def build_verified_explanation_details(
             raw_m = raw_map.get(sk.strip().lower()) or raw_map.get(nk)
             assessments.append(_verify_single_skill(sk, st, raw_m, p_map, job, inv))
 
+    verified_matched, verified_missing = reconcile_verified_skill_lists(
+        assessments, matched_skills, missing_skills
+    )
     pillars = _build_pillars(
-        item, item.score_breakdown, profile, job, matched_skills, missing_skills, inv
+        item, item.score_breakdown, profile, job, verified_matched, verified_missing, inv
     )
     terms = set(inv.known_tech_terms)
     prim = next(iter(inv.by_side("candidate")), None) or next(iter(inv.by_side("company")), None)

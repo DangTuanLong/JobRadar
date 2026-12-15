@@ -237,4 +237,37 @@ class ExplainabilityDtoAndStateTest {
             assertTrue(afterClearSim.simulatedLearnedSkills.isEmpty())
             assertEquals("Ktor", afterClearSim.inspectedSkillAssessment?.skillName)
         }
+
+    @Test
+    fun `match DTO moves matched skill without candidate proof to missingSkills`() {
+        val rawJson = """
+            {
+              "id": "m-stale", "job_id": "j-1", "profile_id": "p-1", "company_id": "c-1",
+              "match_score": 76, "matched_skills": ["Kotlin", "MVVM"], "missing_skills": ["Ktor"],
+              "explanation_details": {
+                "skill_assessments": [
+                  {
+                    "skill_name": "Kotlin", "status": "matched",
+                    "candidate_source_type": "github", "candidate_source_label": "GitHub: Skill-Exchange",
+                    "candidate_proof": "Kotlin repo", "company_source_label": "JD: Yêu cầu bắt buộc",
+                    "fit_rationale": "Khớp Kotlin."
+                  },
+                  {
+                    "skill_name": "MVVM", "status": "matched",
+                    "candidate_source_type": "none", "candidate_source_label": "Chưa có bằng chứng trong Hồ sơ/GitHub",
+                    "candidate_proof": "Chưa ghi nhận bằng chứng triển khai MVVM trong CV hoặc GitHub công khai.",
+                    "company_source_label": "JD: Yêu cầu bắt buộc",
+                    "fit_rationale": "Ứng viên đã thực hành MVVM tại Chưa có bằng chứng trong Hồ sơ/GitHub."
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val domain = json.decodeFromString<MatchResultDto>(rawJson).toDomain()
+        assertEquals(listOf("Kotlin"), domain.matchedSkills)
+        assertEquals(listOf("Ktor", "MVVM"), domain.missingSkills)
+        val mvvm = domain.findSkillAssessment("MVVM")!!
+        assertEquals(SkillMatchStatus.MISSING, mvvm.status)
+        assertFalse(mvvm.fitRationale.contains("Ứng viên đã thực hành MVVM tại Chưa có"))
+    }
 }

@@ -223,19 +223,21 @@ fun TwoWaySkillEvidenceSheet(
 }
 
 @Composable
-private fun CandidateEvidenceBox(assessment: SkillAssessment, showUrl: Boolean, onOpenUrl: (String) -> Unit) =
+private fun CandidateEvidenceBox(assessment: SkillAssessment, showUrl: Boolean, onOpenUrl: (String) -> Unit) {
+    val hasProof = assessment.candidateSourceType != CandidateSourceType.NONE
+    val c = MaterialTheme.colorScheme
     EvidenceBlockBox(
         title = stringResource(R.string.match_detail_twoway_candidate_block),
         sourceBadge = stringResource(candidateSourceLabelRes(assessment.candidateSourceType)),
         sourceLabel = assessment.candidateSourceLabel,
         proofText = assessment.candidateProof.ifBlank { stringResource(R.string.match_detail_twoway_candidate_empty) },
-        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f),
-        badgeColor = MaterialTheme.colorScheme.tertiaryContainer,
-        badgeContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        containerColor = if (hasProof) c.tertiaryContainer.copy(alpha = 0.4f) else c.surfaceContainerHigh,
+        badgeColor = if (hasProof) c.tertiaryContainer else c.secondaryContainer,
+        badgeContentColor = if (hasProof) c.onTertiaryContainer else c.onSecondaryContainer,
         safeUrl = if (showUrl && assessment.hasSafeCandidateUrl) assessment.candidateSourceUrl else null,
         onOpenUrl = onOpenUrl,
     )
-
+}
 @Composable
 private fun CompanyEvidenceBox(assessment: SkillAssessment, showUrl: Boolean, onOpenUrl: (String) -> Unit) =
     EvidenceBlockBox(

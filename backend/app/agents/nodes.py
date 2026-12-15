@@ -8,7 +8,10 @@ from google.genai import types
 from langchain_core.runnables import RunnableConfig
 from pydantic import ValidationError
 
-from app.agents.explainability_helpers import build_verified_explanation_details
+from app.agents.explainability_helpers import (
+    build_verified_explanation_details,
+    reconcile_verified_skill_lists,
+)
 from app.agents.research_helpers import (
     backfill_top_web_evidence,
     fetch_company_evidence_batch,
@@ -235,6 +238,9 @@ async def evaluate_and_score_node(
             matched_skills=cleaned_matched,
             missing_skills=cleaned_missing,
         )
+        verified_matched, verified_missing = reconcile_verified_skill_lists(
+            explanation_details.skill_assessments, cleaned_matched, cleaned_missing
+        )
         record = MatchResultCreate(
             job_id=job_id,
             profile_id=profile_id,
@@ -242,8 +248,8 @@ async def evaluate_and_score_node(
             job_posting_id=jp_id,
             match_score=compute_weighted_match_score(item.score_breakdown),
             score_breakdown=item.score_breakdown,
-            matched_skills=cleaned_matched,
-            missing_skills=cleaned_missing,
+            matched_skills=verified_matched,
+            missing_skills=verified_missing,
             reasoning=verified_reasoning,
             web_evidence=[WebEvidenceItem.model_validate(e) for e in comp_web],
             explanation_details=explanation_details,
